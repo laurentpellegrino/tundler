@@ -47,10 +47,14 @@ connection shapes:
 | **OpenVPN + native API** | `hidemyass` |
 | **WireGuard (`wg-quick`)** | `mullvad` |
 | **WireGuard (vendor service)** | `hideme` |
-| **Proxy chain** | `psiphon`, `tunnelbear` |
+| **Proxy chain** | `adguard`, `psiphon`, `tunnelbear` |
 
 Provider notes (only where it matters):
 
+- **adguard** — the official AdGuard VPN command-line client in SOCKS mode:
+  no TUN device, the pod's proxy dials through the client's local port. The
+  client version is pinned, because the email and password login it still
+  accepts is marked for removal.
 - **fastvpn**, **ipvanish** — dial through Cloudflare WARP by default
   (`*_TRANSPORT=warp`), because the vendor rejects datacenter source IPs; set
   `*_TRANSPORT=direct` on residential hosts.
@@ -60,7 +64,7 @@ Provider notes (only where it matters):
   narrows the pool to a tier such as `securecore`.
 
 Vendor clients are installed by `docker/providers/<provider>/install.sh`
-(ExpressVPN pinned to 14.2.0; PIA resolved at build time; NordVPN and WARP from
+(ExpressVPN pinned to 14.2.0; AdGuard VPN pinned to 1.8.3; PIA resolved at build time; NordVPN and WARP from
 the vendor repositories; OpenVPN/WireGuard from Ubuntu). Server lists and
 configs are refreshed daily by the `update-*` workflows and baked at build
 time.
@@ -97,6 +101,7 @@ provider:
 
 | Provider | Fields |
 |----------|--------|
+| `adguard` | `username`, `password` (the account email and password; a session is opened at each start) |
 | `cyberghost` | `certificate`, `key`, `username`, `password` (one device per `slots=1` account) |
 | `expressvpn` | `activation_code` |
 | `fastvpn` | `username`, `password` |
