@@ -45,7 +45,7 @@ connection shapes:
 | **Vendor CLI / daemon** | `expressvpn`, `nordvpn`, `pia`, `warp` |
 | **OpenVPN (direct)** | `cyberghost`, `fastestvpn`, `fastvpn`, `ipvanish`, `norton`, `ovpn`, `privadovpn`, `protonvpn`, `purevpn`, `surfshark`, `trustzone`, `veepn`, `vyprvpn`, `windscribe` |
 | **OpenVPN + native API** | `hidemyass` |
-| **WireGuard (`wg-quick`)** | `mullvad` |
+| **WireGuard (`wg-quick`)** | `airvpn`, `mullvad` |
 | **WireGuard (vendor service)** | `hideme` |
 | **Proxy chain** | `adguard`, `psiphon`, `tunnelbear` |
 
@@ -58,6 +58,10 @@ Provider notes (only where it matters):
   `scripts/adguard-seat-login.sh` and stored as two fields. The client ties
   its session file to the hardware address of the default interface, so it
   runs in a network namespace of its own that carries the seat's address.
+- **airvpn** — WireGuard with the account's own device key, fetched at
+  login over the protocol of the vendor's clients. One key serves all the
+  pods of an account, so the servers are dealt out between them by ordinal:
+  two pods never share a server.
 - **fastvpn**, **ipvanish** — dial through Cloudflare WARP by default
   (`*_TRANSPORT=warp`), because the vendor rejects datacenter source IPs; set
   `*_TRANSPORT=direct` on residential hosts.
@@ -106,6 +110,7 @@ provider:
 
 | Provider | Fields |
 |----------|--------|
+| `airvpn` | `username`, `password` (the account login; the device key and the server list are fetched with it at each start), optional `key` (name of the device key to use) |
 | `adguard` | `session`, `mac_address` (one seat per `slots=1` account: the client's session file in base64 and the address it was opened under, both printed by `scripts/adguard-seat-login.sh`) |
 | `cyberghost` | `certificate`, `key`, `username`, `password` (one device per `slots=1` account) |
 | `expressvpn` | `activation_code` |
