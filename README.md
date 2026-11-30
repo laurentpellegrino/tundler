@@ -43,7 +43,7 @@ connection shapes:
 | Shape | Providers |
 |-------|-----------|
 | **Vendor CLI / daemon** | `expressvpn`, `nordvpn`, `pia`, `warp` |
-| **OpenVPN (direct)** | `cyberghost`, `fastvpn`, `ipvanish`, `norton`, `ovpn`, `privadovpn`, `protonvpn`, `purevpn`, `surfshark`, `trustzone`, `veepn`, `vyprvpn`, `windscribe` |
+| **OpenVPN (direct)** | `cyberghost`, `fastestvpn`, `fastvpn`, `ipvanish`, `norton`, `ovpn`, `privadovpn`, `protonvpn`, `purevpn`, `surfshark`, `trustzone`, `veepn`, `vyprvpn`, `windscribe` |
 | **OpenVPN + native API** | `hidemyass` |
 | **WireGuard (`wg-quick`)** | `mullvad` |
 | **WireGuard (vendor service)** | `hideme` |
@@ -109,6 +109,7 @@ provider:
 | `adguard` | `session`, `mac_address` (one seat per `slots=1` account: the client's session file in base64 and the address it was opened under, both printed by `scripts/adguard-seat-login.sh`) |
 | `cyberghost` | `certificate`, `key`, `username`, `password` (one device per `slots=1` account) |
 | `expressvpn` | `activation_code` |
+| `fastestvpn` | `username`, `password` (the account login; one account serves as many pods as the plan allows connections) |
 | `fastvpn` | `username`, `password` |
 | `hideme` | `username`, `password` (account login; exchanged for a token at each start) |
 | `hidemyass` | `username`, `password` (account email/password; device credentials fetched automatically) |

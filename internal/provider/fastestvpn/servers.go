@@ -1,0 +1,63 @@
+package fastestvpn
+
+// servers is the vendor's list of OpenVPN endpoints, from its public
+// config archive (support.fastestvpn.com/download/fastestvpn_ovpn, read
+// on 2026-11-30): one file per location, UDP and TCP on port 4443.
+// Every file is the same config with another hostname, so the list, the
+// CA, the tls-auth key and the template in fastestvpn.go replace the
+// archive. Name is the vendor's file name without its transport suffix;
+// Country is given here because the names follow no single convention.
+var servers = []server{
+	{Country: "au", Name: "australia", Host: "auau.jumptoserver.com"},
+	{Country: "at", Name: "austria", Host: "at-01.jumptoserver.com"},
+	{Country: "be", Name: "belgium1", Host: "bel-01.jumptoserver.com"},
+	{Country: "br", Name: "brazil1", Host: "br-03.jumptoserver.com"},
+	{Country: "br", Name: "brazil2", Host: "br-04.jumptoserver.com"},
+	{Country: "bg", Name: "bulgaria", Host: "bg-01.jumptoserver.com"},
+	{Country: "ca", Name: "canada-stream", Host: "ca-stream.jumptoserver.com"},
+	{Country: "ca", Name: "canada1", Host: "ca-01.jumptoserver.com"},
+	{Country: "co", Name: "colombia", Host: "clmb.jumptoserver.com"},
+	{Country: "cz", Name: "czechia", Host: "cz-01.jumptoserver.com"},
+	{Country: "dk", Name: "denmark", Host: "dk-01.jumptoserver.com"},
+	{Country: "fi", Name: "finland", Host: "fi.jumptoserver.com"},
+	{Country: "fr", Name: "france-via-uk", Host: "uk-dbl.jumptoserver.com"},
+	{Country: "fr", Name: "france1", Host: "fr.jumptoserver.com"},
+	{Country: "fr", Name: "france2", Host: "fr2.jumptoserver.com"},
+	{Country: "de", Name: "germany-dus1", Host: "de-dus1.jumptoserver.com"},
+	{Country: "de", Name: "germany-dus2", Host: "de-dus2.jumptoserver.com"},
+	{Country: "de", Name: "germany-frankfurt", Host: "de-01.jumptoserver.com"},
+	{Country: "gr", Name: "greece", Host: "grc.jumptoserver.com"},
+	{Country: "hk", Name: "hongkong", Host: "hk.jumptoserver.com"},
+	{Country: "hu", Name: "hungary", Host: "hng.jumptoserver.com"},
+	{Country: "in", Name: "india", Host: "in-vr.jumptoserver.com"},
+	{Country: "ie", Name: "ireland", Host: "ir.jumptoserver.com"},
+	{Country: "it", Name: "italy", Host: "it-01.jumptoserver.com"},
+	{Country: "jp", Name: "japan", Host: "jp-op.jumptoserver.com"},
+	{Country: "lu", Name: "luxembourg", Host: "lux1.jumptoserver.com"},
+	{Country: "my", Name: "malaysia", Host: "my2.jumptoserver.com"},
+	{Country: "mx", Name: "mexico", Host: "mx3.jumptoserver.com"},
+	{Country: "no", Name: "norway", Host: "nr-01.jumptoserver.com"},
+	{Country: "pl", Name: "poland", Host: "pl.jumptoserver.com"},
+	{Country: "pt", Name: "portugal", Host: "pt.jumptoserver.com"},
+	{Country: "ro", Name: "romania", Host: "ro-01.jumptoserver.com"},
+	{Country: "ru", Name: "russia", Host: "ru-vr.jumptoserver.com"},
+	{Country: "rs", Name: "serbia", Host: "rs-01.jumptoserver.com"},
+	{Country: "za", Name: "southafrica", Host: "sa-jn.jumptoserver.com"},
+	{Country: "kr", Name: "southkorea-stream", Host: "kr.jumptoserver.com"},
+	{Country: "kr", Name: "southkorea1", Host: "kr.jumptoserver.com"},
+	{Country: "es", Name: "spain", Host: "es-01.jumptoserver.com"},
+	{Country: "se", Name: "sweden", Host: "se-01.jumptoserver.com"},
+	{Country: "ch", Name: "switzerland", Host: "ch-01.jumptoserver.com"},
+	{Country: "ch", Name: "switzerland-via-usa", Host: "us-dvpn.jumptoserver.com"},
+	{Country: "tr", Name: "turkey", Host: "tr.jumptoserver.com"},
+	{Country: "uk", Name: "uk-stream", Host: "uk-streaming.jumptoserver.com"},
+	{Country: "uk", Name: "uk1", Host: "uk-01.jumptoserver.com"},
+	{Country: "uk", Name: "uk2", Host: "uk-02.jumptoserver.com"},
+	{Country: "us", Name: "usa-ashburn", Host: "us-ash.jumptoserver.com"},
+	{Country: "us", Name: "usa-chicago", Host: "us-ch.jumptoserver.com"},
+	{Country: "us", Name: "usa-miami", Host: "us-mia.jumptoserver.com"},
+	{Country: "us", Name: "usa-newyork", Host: "us-ny1.jumptoserver.com"},
+	{Country: "us", Name: "usa-seattle", Host: "us-se.jumptoserver.com"},
+	{Country: "us", Name: "usa-stream", Host: "us-ash-stream.jumptoserver.com"},
+	{Country: "us", Name: "usa-washington", Host: "us-wt1.jumptoserver.com"},
+}

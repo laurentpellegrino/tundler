@@ -46,7 +46,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        provider: [adguard, cyberghost, expressvpn, fastvpn, hidemyass, hideme, ipvanish, mullvad, nordvpn, norton, ovpn, pia, privadovpn, protonvpn, psiphon, purevpn, surfshark, trustzone, tunnelbear, veepn, vyprvpn, warp, windscribe]
+        provider: [adguard, cyberghost, expressvpn, fastestvpn, fastvpn, hidemyass, hideme, ipvanish, mullvad, nordvpn, norton, ovpn, pia, privadovpn, protonvpn, psiphon, purevpn, surfshark, trustzone, tunnelbear, veepn, vyprvpn, warp, windscribe]
     # Resolved once at job level so the build step and its retry below cannot
     # drift apart.
     env:
