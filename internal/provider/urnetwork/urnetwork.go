@@ -5,20 +5,25 @@
 // to provide, mostly from home connections. Its operator runs "hosted
 // proxies" in front of the network: an HTTPS proxy (TLS to the proxy,
 // then CONNECT) whose only credential is a token carried as the first
-// label of the proxy's host name. A proxy is created in the account
-// area or over the vendor's API, for a location, and its URL
+// label of the proxy's host name:
 //
 //	https://<token>.<host>:<port>
 //
-// is the whole account as far as this provider is concerned (field
-// `url`). Nothing runs in the pod: the in-process proxy dials
-// through the hosted one, the same dialer seam as tunnelbear and
-// psiphon.
+// Nothing runs in the pod: the in-process proxy dials through the hosted
+// one, the same dialer seam as tunnelbear and psiphon.
 //
-// The location belongs to the hosted proxy, not to a connect, so there
-// is one pseudo-location ("auto"), and a rotation only reconnects. A
-// plain hosted proxy does not promise one exit: the address a site sees
-// may change between connections.
+// Two ways to hold a hosted proxy:
+//
+//   - field `api-key` (the paid plan): the pod makes its own proxy over
+//     the vendor's API, one per pod, found again by its description
+//     after a restart. It is a "unique exit" proxy: its exit address is
+//     shared with no other proxy of the account. A location is a country
+//     where members provide. A rotation within the country asks the
+//     vendor to move the proxy to another exit; a rotation to another
+//     country replaces the proxy by one made there (api.go).
+//   - field `url`: a proxy made by hand. It has the location it was
+//     made with, so there is one pseudo-location ("auto"), and a
+//     rotation only reconnects: such a proxy keeps its exit.
 package urnetwork
 
 import (
@@ -27,9 +32,11 @@ import (
 	"crypto/tls"
 	"errors"
 	"fmt"
+	"math/rand"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
 	"sync"
 	"time"
@@ -42,9 +49,16 @@ import (
 
 const (
 	name = "urnetwork"
-	// fieldProxyURL holds the hosted proxy's URL, token included.
+	// fieldAPIKey holds an API key of the account, with which the pod
+	// makes its own proxy; fieldProxyURL the URL, token included, of a
+	// proxy made by hand. The key wins when both are set.
+	fieldAPIKey   = "api-key"
 	fieldProxyURL = "url"
-	location      = "auto"
+	// manualLocation is the only location of a proxy made by hand.
+	manualLocation = "auto"
+	// minProviders is how many members must provide in a country for it
+	// to be offered as a location: a unique exit needs a spare one.
+	minProviders = 10
 	// probeTarget is reached through the hosted proxy at Connect to
 	// tell that it accepts the token and has an exit.
 	probeTarget = "www.cloudflare.com:443"
@@ -60,9 +74,19 @@ var rootCAs *tls.Config
 var (
 	srv *proxy.Server // the in-process CONNECT proxy; set via AttachProxy
 
-	mu       sync.Mutex
+	mu sync.Mutex
+	// endpoint is the hosted proxy in use; active the location of the
+	// current connection, empty when there is none.
 	endpoint *hosted
-	up       bool
+	active   string
+	// API mode only: the client of the vendor's API, the countries
+	// offered, this pod's proxy, and whether that proxy has carried a
+	// connection (a later Connect to its country is then a rotation and
+	// asks for another exit).
+	vendor    *api
+	countries []string
+	own       *hostedProxy
+	used      bool
 )
 
 // hosted is a parsed proxy URL.
@@ -86,6 +110,16 @@ func (URnetwork) AttachProxy(s *proxy.Server) {
 
 func disconnectedDialer(context.Context, string) (net.Conn, error) {
 	return nil, errors.New("urnetwork: not connected")
+}
+
+// podDescription names this pod's proxy at the vendor, so a restarted
+// pod finds its own again.
+func podDescription() string {
+	pod := os.Getenv("POD_NAME")
+	if pod == "" {
+		pod, _ = os.Hostname()
+	}
+	return "tundler " + pod
 }
 
 // parseProxyURL reads "https://<token>.<host>:<port>". The token is the
@@ -160,38 +194,109 @@ func scrub(msg, host string) string {
 	return strings.ReplaceAll(msg, host, "<proxy>")
 }
 
-func account() (*hosted, error) {
+// account reads the account: the API key when there is one, else the
+// URL of a proxy made by hand.
+func account() (key string, h *hosted, err error) {
 	acct, err := accounts.Current(name)
 	if err != nil {
-		return nil, err
+		return "", nil, err
+	}
+	if key, ok := acct.Line(fieldAPIKey); ok {
+		return key, nil, nil
 	}
 	raw, err := acct.Require(fieldProxyURL)
 	if err != nil {
-		return nil, err
+		return "", nil, fmt.Errorf("%w (or field %q)", err, fieldAPIKey)
 	}
-	h, err := parseProxyURL(raw)
+	h, err = parseProxyURL(raw)
 	if err != nil {
-		return nil, fmt.Errorf("account %q: field %q: %w", acct.ID, fieldProxyURL, err)
+		return "", nil, fmt.Errorf("account %q: field %q: %w", acct.ID, fieldProxyURL, err)
 	}
-	return h, nil
+	return "", h, nil
 }
 
-// Login only reads the proxy URL: the token is checked by the first
-// Connect.
-func (URnetwork) Login(context.Context) error {
-	h, err := account()
+// findOwn returns this pod's proxy at the vendor, if it has one.
+func findOwn(ctx context.Context, a *api) (*hostedProxy, error) {
+	description := podDescription()
+	list, err := a.proxies(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for i := range list {
+		if list[i].Description == description && list[i].URL != "" {
+			return &list[i], nil
+		}
+	}
+	return nil, nil
+}
+
+// place puts this pod's proxy in country: it moves the proxy to another
+// exit when it is already there and has been used, and replaces it by a
+// new one when it is elsewhere or does not exist yet. On an error the
+// proxy the pod had is returned unchanged.
+func place(ctx context.Context, a *api, p *hostedProxy, rotate bool, country string) (*hostedProxy, error) {
+	if p != nil && p.Exit != nil && strings.EqualFold(p.Exit.Country, country) {
+		if !rotate {
+			return p, nil
+		}
+		e, err := a.rotate(ctx, p.ClientID)
+		if err != nil {
+			return p, err
+		}
+		if e != nil {
+			p.Exit = e
+		}
+		return p, nil
+	}
+	created, err := a.create(ctx, podDescription(), country)
+	if err != nil {
+		return p, err
+	}
+	if p != nil {
+		// Only once the new one exists: a pod is never left without a
+		// proxy because a country had no exit to give.
+		if err := a.remove(ctx, p.ClientID); err != nil {
+			shared.Debugf("urnetwork: could not remove the previous proxy: %v", err)
+		}
+	}
+	return &created, nil
+}
+
+// Login reads the account. With an API key it also loads the countries
+// and finds the proxy this pod made before a restart, if any; with a URL
+// the token is only checked by the first Connect.
+func (URnetwork) Login(ctx context.Context) error {
+	key, h, err := account()
 	if err != nil {
 		return err
 	}
+	var a *api
+	var p *hostedProxy
+	var list []string
+	if key != "" {
+		a = newAPI(key)
+		if list, err = a.countries(ctx, minProviders); err == nil {
+			p, err = findOwn(ctx, a)
+		}
+		if err != nil {
+			if errors.Is(err, errKeyRefused) {
+				return fmt.Errorf("urnetwork rejected the account: %w", err)
+			}
+			return err
+		}
+		if len(list) == 0 {
+			return errors.New("urnetwork: the vendor lists no country with providers")
+		}
+	}
 	mu.Lock()
-	endpoint = h
+	endpoint, active, vendor, countries, own, used = h, "", a, list, p, false
 	mu.Unlock()
 	return nil
 }
 
 func (URnetwork) Logout(context.Context) error {
 	mu.Lock()
-	endpoint, up = nil, false
+	endpoint, active, vendor, countries, own, used = nil, "", nil, nil, nil, false
 	mu.Unlock()
 	if srv != nil {
 		srv.SetDialer(disconnectedDialer)
@@ -202,19 +307,62 @@ func (URnetwork) Logout(context.Context) error {
 func (URnetwork) LoggedIn(context.Context) bool {
 	mu.Lock()
 	defer mu.Unlock()
-	return endpoint != nil
+	return endpoint != nil || vendor != nil
 }
 
-// Locations: the location is a property of the hosted proxy, so there
-// is a single placeholder.
-func (URnetwork) Locations(context.Context) []string { return []string{location} }
-
-func (URnetwork) Connect(ctx context.Context, _ string) provider.Status {
-	failed := provider.Status{Provider: name, Location: location}
+// Locations: the countries where members provide in API mode; a single
+// placeholder for a proxy made by hand, whose location is its own.
+func (URnetwork) Locations(context.Context) []string {
 	mu.Lock()
-	h := endpoint
+	defer mu.Unlock()
+	if vendor != nil {
+		return append([]string(nil), countries...)
+	}
+	return []string{manualLocation}
+}
+
+func (URnetwork) Connect(ctx context.Context, want string) provider.Status {
+	mu.Lock()
+	h, a, p, rotate, list := endpoint, vendor, own, used, countries
 	mu.Unlock()
-	if srv == nil || h == nil {
+	if srv == nil {
+		return provider.Status{Provider: name, Location: want}
+	}
+	loc := manualLocation
+	if a != nil {
+		// API mode: the location is a country.
+		loc = strings.ToLower(strings.TrimSpace(want))
+		if loc == "" {
+			if p != nil && p.Exit != nil {
+				loc = strings.ToLower(p.Exit.Country)
+			} else if len(list) > 0 {
+				loc = list[rand.Intn(len(list))]
+			}
+		}
+		failed := provider.Status{Provider: name, Location: loc}
+		placed, err := place(ctx, a, p, rotate, loc)
+		mu.Lock()
+		own = placed
+		mu.Unlock()
+		if err != nil {
+			// Asked too soon, or no other exit in the country: this
+			// location has nothing new to give and the runtime goes
+			// elsewhere.
+			shared.Debugf("%v", err)
+			if errors.Is(err, errKeyRefused) {
+				failed.AuthFailed = true
+			}
+			return failed
+		}
+		parsed, err := parseProxyURL(placed.URL)
+		if err != nil {
+			shared.Debugf("urnetwork: the API returned an unusable proxy URL: %v", err)
+			return failed
+		}
+		h = parsed
+	}
+	failed := provider.Status{Provider: name, Location: loc}
+	if h == nil {
 		return failed
 	}
 	conn, err := h.dial(ctx, probeTarget)
@@ -228,9 +376,9 @@ func (URnetwork) Connect(ctx context.Context, _ string) provider.Status {
 	conn.Close()
 	srv.SetDialer(h.dial)
 	mu.Lock()
-	up = true
+	endpoint, active, used = h, loc, true
 	mu.Unlock()
-	return provider.Status{Connected: true, Provider: name, Location: location, Region: location}
+	return provider.Status{Connected: true, Provider: name, Location: loc, Region: loc}
 }
 
 func (URnetwork) Disconnect(context.Context) error {
@@ -238,7 +386,7 @@ func (URnetwork) Disconnect(context.Context) error {
 		srv.SetDialer(disconnectedDialer) // fail closed; no direct-dial leak
 	}
 	mu.Lock()
-	up = false
+	active = ""
 	mu.Unlock()
 	return nil
 }
@@ -246,21 +394,22 @@ func (URnetwork) Disconnect(context.Context) error {
 func (URnetwork) Connected(context.Context) bool {
 	mu.Lock()
 	defer mu.Unlock()
-	return up && endpoint != nil
+	return active != "" && endpoint != nil
 }
 
-func (u URnetwork) Status(ctx context.Context) provider.Status {
-	if !u.Connected(ctx) {
+func (URnetwork) Status(context.Context) provider.Status {
+	mu.Lock()
+	defer mu.Unlock()
+	if active == "" || endpoint == nil {
 		return provider.Status{Provider: name}
 	}
-	return provider.Status{Connected: true, Provider: name, Location: location, Region: location}
+	return provider.Status{Connected: true, Provider: name, Location: active, Region: active}
 }
 
-func (u URnetwork) ActiveLocation(ctx context.Context) string {
-	if !u.Connected(ctx) {
-		return ""
-	}
-	return location
+func (URnetwork) ActiveLocation(context.Context) string {
+	mu.Lock()
+	defer mu.Unlock()
+	return active
 }
 
 func (URnetwork) Version(context.Context) (string, error) { return "hosted HTTPS proxy", nil }

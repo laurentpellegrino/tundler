@@ -131,7 +131,7 @@ provider:
 | `surfshark` | `username`, `password` (OpenVPN) or `private_key` (WireGuard) |
 | `trustzone` | `vpn-username`, `vpn-password` (the VPN credential pair of the account area, not the account login) |
 | `tunnelbear` | `username`, `password` |
-| `urnetwork` | `url` (the hosted HTTPS proxy's URL, `https://<token>.<host>:<port>`: the token in it is the credential) |
+| `urnetwork` | `api-key` (an API key of the account: each pod makes its own proxy with an exit of its own and rotates it), or `url` (the URL of a hosted HTTPS proxy made by hand, `https://<token>.<host>:<port>`: the token in it is the credential) |
 | `veepn` | `username`, `password` |
 | `vyprvpn` | `email`, `password` (the account login; one account serves as many pods as the plan allows connections) |
 | `warp` | none (anonymous registration) |
