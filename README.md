@@ -43,7 +43,7 @@ connection shapes:
 | Shape | Providers |
 |-------|-----------|
 | **Vendor CLI / daemon** | `expressvpn`, `nordvpn`, `pia`, `warp` |
-| **OpenVPN (direct)** | `cyberghost`, `fastestvpn`, `fastvpn`, `ipvanish`, `norton`, `ovpn`, `privadovpn`, `protonvpn`, `purevpn`, `surfshark`, `trustzone`, `veepn`, `vyprvpn`, `windscribe` |
+| **OpenVPN (direct)** | `cyberghost`, `fastestvpn`, `fastvpn`, `ipvanish`, `norton`, `ovpn`, `privadovpn`, `protonvpn`, `purevpn`, `surfshark`, `torguard`, `trustzone`, `veepn`, `vyprvpn`, `windscribe` |
 | **OpenVPN + native API** | `hidemyass` |
 | **WireGuard (`wg-quick`)** | `airvpn`, `mullvad`, `mysteriumvpn` |
 | **WireGuard (vendor service)** | `hideme` |
@@ -140,6 +140,7 @@ provider:
 | `psiphon` | none (embedded config) |
 | `purevpn` | `username`, `password` |
 | `surfshark` | `username`, `password` (OpenVPN) or `private_key` (WireGuard) |
+| `torguard` | `username`, `password` (the VPN service login) |
 | `trustzone` | `vpn-username`, `vpn-password` (the VPN credential pair of the account area, not the account login) |
 | `tunnelbear` | `username`, `password` |
 | `urnetwork` | `api-key` (an API key of the account: each pod makes its own proxy with an exit of its own and rotates it), or `url` (the URL of a hosted HTTPS proxy made by hand, `https://<token>.<host>:<port>`: the token in it is the credential) |
