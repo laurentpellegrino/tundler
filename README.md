@@ -43,7 +43,7 @@ connection shapes:
 | Shape | Providers |
 |-------|-----------|
 | **Vendor CLI / daemon** | `expressvpn`, `nordvpn`, `pia`, `warp` |
-| **OpenVPN (direct)** | `cyberghost`, `fastvpn`, `ipvanish`, `norton`, `ovpn`, `privadovpn`, `protonvpn`, `purevpn`, `surfshark`, `veepn`, `windscribe` |
+| **OpenVPN (direct)** | `cyberghost`, `fastvpn`, `ipvanish`, `norton`, `ovpn`, `privadovpn`, `protonvpn`, `purevpn`, `surfshark`, `veepn`, `vyprvpn`, `windscribe` |
 | **OpenVPN + native API** | `hidemyass` |
 | **WireGuard (`wg-quick`)** | `mullvad` |
 | **WireGuard (vendor service)** | `hideme` |
@@ -125,6 +125,7 @@ provider:
 | `surfshark` | `username`, `password` (OpenVPN) or `private_key` (WireGuard) |
 | `tunnelbear` | `username`, `password` |
 | `veepn` | `username`, `password` |
+| `vyprvpn` | `email`, `password` (the account login; one account serves as many pods as the plan allows connections) |
 | `warp` | none (anonymous registration) |
 | `windscribe` | `username`, `password` (the OpenVPN credential, not the account login) |
 
