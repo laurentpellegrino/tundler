@@ -3,7 +3,8 @@
 
 Requires Google Chrome and requirements-veepn.txt; use xvfb-run in CI.
 VEEPN_EMAIL / VEEPN_PASSWORD are account credentials, not VPN device credentials.
-Follows Overview -> Linux/Router -> download all without generating credentials.
+Follows (Back to old account ->) Overview -> Linux/Router -> download all
+without generating credentials.
 """
 from __future__ import annotations
 
@@ -25,6 +26,7 @@ except ImportError:  # --from-zip validation needs no browser driver
 
 LOGIN_URL = "https://account.veepn.com/login/"
 MIN_CONFIGS = 100
+PREVIOUS_DASHBOARD = ("back to old account",)
 CONFIG_NAME = re.compile(r"^[a-z0-9-]+\.(tcp|udp)\.veepn\.com\.ovpn$")
 
 
@@ -113,15 +115,22 @@ def _control(driver, labels: tuple[str, ...], archive: bool):
 def logged_in(driver) -> bool:
     # A redirect alone is not proof of authentication (e.g. OTP / error pages):
     # require a logout control, or the dashboard's own sections rendered with
-    # no password prompt on the page.
+    # no password prompt on the page. The redesigned dashboard (id.veepn.com)
+    # has neither headings nor a logout link in view; its account navigation
+    # (Devices / Get the apps) is the marker there.
     return bool(driver.run_js(r"""
         const text = e => (e.innerText || e.getAttribute('aria-label') || '').trim();
         const controls = [...document.querySelectorAll('a[href], button')];
+        const path = e => e.href ? new URL(e.href).pathname : '';
         const logout = controls.some(e => /^(log ?out|sign ?out)$/i.test(text(e))
-            || (e.href && /\/(logout|sign-out)\/?$/.test(new URL(e.href).pathname)));
-        const dashboard = !document.querySelector('input[type="password"]')
+            || /\/(logout|sign-out)\/?$/.test(path(e)));
+        const prompt = document.querySelector('input[type="password"]');
+        const dashboard = !prompt
             && [...document.querySelectorAll('h1, h2')].some(h => /^(overview|my devices)$/i.test(text(h)));
-        return document.querySelector('meta[name="meta-auth"]')?.content === '1' || logout || dashboard;
+        const redesigned = !prompt
+            && ['/devices/', '/get-the-apps/'].every(p => controls.some(e => path(e) === p));
+        return document.querySelector('meta[name="meta-auth"]')?.content === '1'
+            || logout || dashboard || redesigned;
     """))
 
 
@@ -163,6 +172,16 @@ def download_archive(directory: Path, email: str, password: str) -> Path:
         settled(driver, 'button[type="submit"]', "login submit button", lambda el: el.click())
         wait_for(lambda: logged_in(driver), "authenticated dashboard; check credentials or OTP")
         print("[veepn] authenticated; locating manual configurations", flush=True)
+
+        # The redesigned dashboard's "Download all configuration files" link
+        # carries the selected location only (2 configs). The full archive is
+        # still served by the previous dashboard, one link away.
+        previous = control(driver, PREVIOUS_DASHBOARD)
+        if previous:
+            print("[veepn] redesigned dashboard; switching to the previous one", flush=True)
+            previous.click()
+            wait_for(lambda: logged_in(driver) and not control(driver, PREVIOUS_DASHBOARD),
+                     "previous dashboard after 'Back to old account'")
 
         # Follow rendered navigation instead of guessing a /downloads/ URL.
         overview = control(driver, ("overview",))
