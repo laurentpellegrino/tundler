@@ -69,17 +69,31 @@ func TestOutputClassification(t *testing.T) {
 	if notLoggedIn("VPN is disconnected") {
 		t.Error("an idle client read as logged out")
 	}
-	if !isCredentialRejection("User not found or credentials are invalid") {
-		t.Error("a refused login not recognised")
+}
+
+func TestDecodeSession(t *testing.T) {
+	// "session" split over two lines, as a wrapped base64 would be.
+	got, err := decodeSession("c2Vz\nc2lvbg==\n")
+	if err != nil || string(got) != "session" {
+		t.Errorf("decodeSession = %q, %v", got, err)
 	}
-	if isCredentialRejection("Failed to log in: could not resolve host") {
-		t.Error("a network fault read as a refused login")
+	for _, bad := range []string{"", "  \n", "not base64!"} {
+		if _, err := decodeSession(bad); err == nil {
+			t.Errorf("decodeSession(%q) accepted", bad)
+		}
 	}
 }
 
-func TestRedact(t *testing.T) {
-	got := redact("Logged in as someone@example.com", "someone@example.com")
-	if got != "Logged in as <account>" {
-		t.Errorf("redact = %q", got)
+func TestSettingsGiveTheCredentialsBeforeTheListenAddress(t *testing.T) {
+	// The client refuses a non-local SOCKS address without a password.
+	pos := map[string]int{}
+	for i, s := range settings() {
+		pos[s[0]] = i
+	}
+	if !(pos["set-socks-username"] < pos["set-socks-host"] && pos["set-socks-password"] < pos["set-socks-host"]) {
+		t.Errorf("settings order: %v", pos)
+	}
+	if len(socksPassword) < 16 {
+		t.Errorf("SOCKS password too short: %d characters", len(socksPassword))
 	}
 }

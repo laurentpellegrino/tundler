@@ -52,9 +52,12 @@ connection shapes:
 Provider notes (only where it matters):
 
 - **adguard** — the official AdGuard VPN command-line client in SOCKS mode:
-  no TUN device, the pod's proxy dials through the client's local port. The
-  client version is pinned, because the email and password login it still
-  accepts is marked for removal.
+  no TUN device, the pod's proxy dials through the client's port. The vendor
+  challenges password logins from unfamiliar addresses, so the provider never
+  logs in: each account is a *seat*, a session opened once by a person with
+  `scripts/adguard-seat-login.sh` and stored as two fields. The client ties
+  its session file to the hardware address of the default interface, so it
+  runs in a network namespace of its own that carries the seat's address.
 - **fastvpn**, **ipvanish** — dial through Cloudflare WARP by default
   (`*_TRANSPORT=warp`), because the vendor rejects datacenter source IPs; set
   `*_TRANSPORT=direct` on residential hosts.
@@ -101,7 +104,7 @@ provider:
 
 | Provider | Fields |
 |----------|--------|
-| `adguard` | `username`, `password` (the account email and password; a session is opened at each start) |
+| `adguard` | `session`, `mac_address` (one seat per `slots=1` account: the client's session file in base64 and the address it was opened under, both printed by `scripts/adguard-seat-login.sh`) |
 | `cyberghost` | `certificate`, `key`, `username`, `password` (one device per `slots=1` account) |
 | `expressvpn` | `activation_code` |
 | `fastvpn` | `username`, `password` |

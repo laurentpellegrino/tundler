@@ -3,14 +3,14 @@ set -e
 
 # AdGuard VPN is a proxy-chain provider: tundler-tunnel drives the
 # vendor's official command-line client (AdguardTeam/AdGuardVPNCLI) in
-# SOCKS mode and chains the in-process proxy through its local port.
+# SOCKS mode, inside a network namespace of its own, and chains the
+# in-process proxy through the client's port (see the package comment of
+# internal/provider/adguard).
 #
-# The version is PINNED, checksum included. The provider logs in with the
-# account's email and password, which the client marks as deprecated in
-# favour of a browser link ("will be removed in the next release"); 1.8.3
-# still accepts it. Do not move the pin before checking that
-# `adguardvpn-cli login --username … --password …` still works, or before
-# the provider has another way to obtain a session.
+# The version is PINNED, checksum included: the provider reads the
+# client's plain-text answers and hands it a session file written by the
+# same version (scripts/adguard-seat-login.sh uses this image). Move the
+# pin together with a fresh check of both.
 ADGUARDVPN_VERSION="${ADGUARDVPN_VERSION:-1.8.3}"
 ADGUARDVPN_SHA256="${ADGUARDVPN_SHA256:-00722863c705ba6e0dff0533bcab693561423987f3db6dcd78d16b76fff70a3c}"
 
@@ -33,3 +33,6 @@ rm -f "/tmp/${asset}"
 ln -sf /opt/adguardvpn_cli/adguardvpn-cli /usr/local/bin/adguardvpn-cli
 
 echo "AdGuard VPN: $(HOME=/root adguardvpn-cli --version 2>&1 | tail -1)"
+# That call created the client's data directory, with a settings file
+# tied to the build machine: the image must start without one.
+rm -rf /root/.local/share/adguardvpn-cli
