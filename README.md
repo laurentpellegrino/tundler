@@ -47,7 +47,7 @@ connection shapes:
 | **OpenVPN + native API** | `hidemyass` |
 | **WireGuard (`wg-quick`)** | `airvpn`, `mullvad` |
 | **WireGuard (vendor service)** | `hideme` |
-| **Proxy chain** | `adguard`, `psiphon`, `tunnelbear` |
+| **Proxy chain** | `adguard`, `psiphon`, `tunnelbear`, `urnetwork` |
 
 Provider notes (only where it matters):
 
@@ -131,6 +131,7 @@ provider:
 | `surfshark` | `username`, `password` (OpenVPN) or `private_key` (WireGuard) |
 | `trustzone` | `vpn-username`, `vpn-password` (the VPN credential pair of the account area, not the account login) |
 | `tunnelbear` | `username`, `password` |
+| `urnetwork` | `proxy_url` (the hosted HTTPS proxy's URL, `https://<token>.<host>:<port>`: the token in it is the credential) |
 | `veepn` | `username`, `password` |
 | `vyprvpn` | `email`, `password` (the account login; one account serves as many pods as the plan allows connections) |
 | `warp` | none (anonymous registration) |
