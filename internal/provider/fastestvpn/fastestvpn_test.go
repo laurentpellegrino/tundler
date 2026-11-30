@@ -40,6 +40,10 @@ func TestOpenVPNConfig(t *testing.T) {
 				t.Errorf("%s config kept %q", proto, gone)
 			}
 		}
+		// Only UDP needs to tell the server that the tunnel is going away.
+		if got := strings.Contains(cfg, "explicit-exit-notify"); got != (proto == "udp") {
+			t.Errorf("%s config: explicit-exit-notify present = %v", proto, got)
+		}
 		if n := strings.Count(cfg, "auth-user-pass"); n != 1 {
 			t.Errorf("auth-user-pass appears %d times, want 1", n)
 		}

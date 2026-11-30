@@ -134,6 +134,15 @@ func openVPNConfig(s server, proto, socket string) ([]byte, error) {
 		"ping 15\nping-restart 0\nreneg-sec 0\ncomp-lzo\nallow-compression yes\n" +
 		"cipher AES-256-CBC\ndata-ciphers AES-256-CBC\ndata-ciphers-fallback AES-256-CBC\nauth SHA256\n" +
 		"<ca>\n" + strings.TrimSpace(caCertificate) + "\n</ca>\nkey-direction 1\n<tls-auth>\n" + strings.TrimSpace(tlsAuthKey) + "\n</tls-auth>\n"
+	if proto == "udp" {
+		// Tell the server when the tunnel is stopped. Without it a UDP
+		// session lingers there until its keepalive runs out, and the
+		// account's limit of simultaneous sessions counts it: a few
+		// rotations in a row then get AUTH_FAILED on servers that
+		// accepted the same login minutes earlier (2026-11-30). TCP
+		// needs nothing, the server sees the connection close.
+		vendor += "explicit-exit-notify 2\n"
+	}
 	// --tun-mtu / --mssfix clamp packet size below the pod MTU, as the
 	// other OpenVPN providers do: larger packets let the login and small
 	// probes through while every full-size page fetch stalls. The pushed
