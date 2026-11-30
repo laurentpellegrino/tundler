@@ -45,7 +45,7 @@ connection shapes:
 | **Vendor CLI / daemon** | `expressvpn`, `nordvpn`, `pia`, `warp` |
 | **OpenVPN (direct)** | `cyberghost`, `fastestvpn`, `fastvpn`, `ipvanish`, `norton`, `ovpn`, `privadovpn`, `protonvpn`, `purevpn`, `surfshark`, `trustzone`, `veepn`, `vyprvpn`, `windscribe` |
 | **OpenVPN + native API** | `hidemyass` |
-| **WireGuard (`wg-quick`)** | `airvpn`, `mullvad` |
+| **WireGuard (`wg-quick`)** | `airvpn`, `mullvad`, `mysteriumvpn` |
 | **WireGuard (vendor service)** | `hideme` |
 | **Proxy chain** | `adguard`, `psiphon`, `tunnelbear`, `urnetwork` |
 
@@ -65,6 +65,16 @@ Provider notes (only where it matters):
 - **fastvpn**, **ipvanish** — dial through Cloudflare WARP by default
   (`*_TRANSPORT=warp`), because the vendor rejects datacenter source IPs; set
   `*_TRANSPORT=direct` on residential hosts.
+- **mysteriumvpn** — WireGuard over the API of the vendor's own open-source
+  Linux client: a signed-in *seat* asks for a tunnel to a country for a
+  device named by its WireGuard public key. Signing in is a browser
+  approval, done once with `scripts/mysteriumvpn-seat.py login`; one seat
+  serves every pod of the account, each pod deriving its own key. Pods hold
+  only the seat's access token (about a month); renew it from one place with
+  `scripts/mysteriumvpn-seat.py renew` and store the new one, pods read it
+  again when theirs is refused. A location is a country and a kind of exit:
+  `de` leaves from a member's home connection, `de-hosting` from a data
+  centre.
 - **norton** — the Norton VPN / SurfEasy (Gen Digital) backend; a per-device
   OpenVPN username and password, the static CA baked in.
 - **privadovpn** — the vendor's public per-server configs, baked at build
@@ -120,6 +130,7 @@ provider:
 | `hidemyass` | `username`, `password` (account email/password; device credentials fetched automatically) |
 | `ipvanish` | `username`, `password` |
 | `mullvad` | `private_key`, `address` (one device per `slots=1` account) |
+| `mysteriumvpn` | `access_token` (the seat's access token, written by `scripts/mysteriumvpn-seat.py`), optional `ip_type` (`residential` or `hosting` to keep one kind of exit) |
 | `nordvpn` | `token` |
 | `norton` | `username`, `password` (the per-device OpenVPN credential, not the Norton account login) |
 | `ovpn` | `username`, `password` |
