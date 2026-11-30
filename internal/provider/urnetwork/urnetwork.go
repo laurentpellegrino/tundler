@@ -11,7 +11,7 @@
 //	https://<token>.<host>:<port>
 //
 // is the whole account as far as this provider is concerned (field
-// `proxy_url`). Nothing runs in the pod: the in-process proxy dials
+// `url`). Nothing runs in the pod: the in-process proxy dials
 // through the hosted one, the same dialer seam as tunnelbear and
 // psiphon.
 //
@@ -43,7 +43,7 @@ import (
 const (
 	name = "urnetwork"
 	// fieldProxyURL holds the hosted proxy's URL, token included.
-	fieldProxyURL = "proxy_url"
+	fieldProxyURL = "url"
 	location      = "auto"
 	// probeTarget is reached through the hosted proxy at Connect to
 	// tell that it accepts the token and has an exit.
