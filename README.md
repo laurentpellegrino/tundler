@@ -43,7 +43,7 @@ connection shapes:
 | Shape | Providers |
 |-------|-----------|
 | **Vendor CLI / daemon** | `expressvpn`, `nordvpn`, `pia`, `warp` |
-| **OpenVPN (direct)** | `cyberghost`, `fastvpn`, `ipvanish`, `norton`, `ovpn`, `protonvpn`, `purevpn`, `surfshark`, `veepn`, `windscribe` |
+| **OpenVPN (direct)** | `cyberghost`, `fastvpn`, `ipvanish`, `norton`, `ovpn`, `privadovpn`, `protonvpn`, `purevpn`, `surfshark`, `veepn`, `windscribe` |
 | **OpenVPN + native API** | `hidemyass` |
 | **WireGuard (`wg-quick`)** | `mullvad` |
 | **WireGuard (vendor service)** | `hideme` |
@@ -63,6 +63,8 @@ Provider notes (only where it matters):
   `*_TRANSPORT=direct` on residential hosts.
 - **norton** — the Norton VPN / SurfEasy (Gen Digital) backend; a per-device
   OpenVPN username and password, the static CA baked in.
+- **privadovpn** — the vendor's public per-server configs, baked at build
+  time; a location is a city (`nl-ams`) and holds one to ten servers.
 - **protonvpn** — connects against Proton's server catalog; `PROTON_FEATURE_FILTER`
   narrows the pool to a tier such as `securecore`.
 
@@ -116,6 +118,7 @@ provider:
 | `norton` | `username`, `password` (the per-device OpenVPN credential, not the Norton account login) |
 | `ovpn` | `username`, `password` |
 | `pia` | `username`, `password` |
+| `privadovpn` | `username`, `password` (the account login; one account serves as many pods as the plan allows connections) |
 | `protonvpn` | `username`, `password` (the OpenVPN pair, not the Proton login) |
 | `psiphon` | none (embedded config) |
 | `purevpn` | `username`, `password` |
