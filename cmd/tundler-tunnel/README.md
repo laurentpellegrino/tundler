@@ -185,7 +185,7 @@ by the recent rotation.
 |--------|-----------|-------------------------------------------------------------------------|
 | GET    | `/livez`  | `200` (always)                                                          |
 | GET    | `/readyz` | `200` iff `state == Ready`, else `503`                                  |
-| GET    | `/status` | JSON snapshot (state, current_location, current_exit_ip, last_rotation) |
+| GET    | `/status` | JSON snapshot (state, current_location, current_exit_ip, current_exit_verified, reported_exit_ip, last_rotation) |
 | POST   | `/rotate` | `202` accepted, `200` debounced/idempotent, `409` problem-details; optional JSON body: `"reason"` (logged; `"banned"` refuses the exit's prefix) and `"avoid_locations"` (names to skip for this pick) |
 
 ## CONNECT proxy (`:8485`)
@@ -205,15 +205,59 @@ A per-process semaphore caps concurrent tunnels at 2000.
 `SetExitIP(string)` is an `atomic.Value` swap so rotations update the
 response-header IP without locking.
 
-When neither the provider CLI nor the post-connect egress probe yields
-the exit IP (the probe timed out and the contract soft-passed), a
-background lookup keeps probing (15 s, 30 s, 60 s, then every 2 min)
-until it gets one or the tunnel is replaced. The late exit then lands
-in `/status`, the `x-tundler-exit-ip` header and a `tunnel_up` event.
-A tunnel still without an exit after seven probes (9 min 45 s), or one
-whose probe returns the pre-VPN address, is marked `Failed` so the
-watchdog replaces it; a repeat at the same location holds it like a
-failed connect.
+### Which address is the exit
+
+The exit is the address a website sees. Only the post-connect egress
+probe can tell: it asks a public endpoint through the tunnel, over the
+path the proxied traffic takes, and its answer is checked against the
+pre-VPN address. What the provider's client reports is not that for
+every provider (for some it is the server the client connects to), so:
+
+- the probe's answer is the exit, in `/status` (`current_exit_ip` with
+  `current_exit_verified: true`), in the `x-tundler-exit-ip` header and
+  in the exit memory, whatever the client reported;
+- the address the client reported is kept beside it as
+  `reported_exit_ip`, and stands in as a provisional exit
+  (`current_exit_verified: false`) only while the probe has not answered.
+
+When the probe did not answer at connect time (it timed out and the
+contract soft-passed), a background lookup keeps probing (15 s, 30 s,
+60 s, then every 2 min) until it gets an answer or the tunnel is
+replaced. A late answer becomes the verified exit: it fills an unknown
+exit or replaces a provisional one, and lands in `/status`, the header
+and a `tunnel_up` event. What happens when the probes keep failing for
+seven probes (9 min 45 s) depends on the tunnel: one with no exit at
+all is marked `Failed` so the watchdog replaces it, and a repeat at the
+same location holds it like a failed connect; one with a provisional
+exit is left running and simply never announced. A probe that returns
+the pre-VPN address is a leak and fails the tunnel in both cases.
+Without a pre-VPN address to compare with, an answer cannot be
+verified: it still fills an unknown exit, never replaces a reported one.
+
+### Event hook
+
+With `TUNDLER_EVENT_SINKS` set (a JSON array of `{url, token, fields}`),
+the pod posts an event to each sink: `tunnel_up` once per tunnel, then
+`heartbeat` every `TUNDLER_EVENT_INTERVAL_SECONDS` (300). An event is a
+sighting of an exit in use, so it is sent only while the tunnel is
+`Ready` and only for a verified exit. A pod that is draining, rotating
+or failed still remembers the exit it no longer uses and reports
+nothing; an exit only the client reported is never sent.
+
+| field         | value                                                           |
+|---------------|-----------------------------------------------------------------|
+| `type`        | `tunnel_up` or `heartbeat`                                      |
+| `timestamp`   | send time, UTC, RFC 3339                                        |
+| `provider_id` | the provider this pod runs                                      |
+| `exit_ip`     | the verified exit                                               |
+| `reported_ip` | the address the provider's client reported; absent when it reports none |
+| `state`       | the tunnel's state, always `Ready`                              |
+| `location`    | the provider location the tunnel is on                          |
+| `node_ip`     | the node the pod runs on                                        |
+| `pod`         | the pod's name                                                  |
+
+A sink's `fields` list selects which of them it receives; without one
+it receives them all.
 
 ## Environment knobs
 

@@ -170,16 +170,7 @@ func main() {
 	// destination(s). Subscriber-specific concerns live in those subscribers,
 	// not here.
 	notif, notifEnabled := notifier.FromEnv(func() (map[string]any, bool) {
-		snap := state.Snapshot()
-		if snap.CurrentExitIP == "" {
-			return nil, false
-		}
-		return map[string]any{
-			"provider_id": providerName,
-			"exit_ip":     snap.CurrentExitIP,
-			"node_ip":     nodeIP,
-			"pod":         podName,
-		}, true
+		return eventData(state.Snapshot(), providerName, nodeIP, podName)
 	})
 
 	// Keep the cluster resolver reachable: asserted once now (the
@@ -193,11 +184,12 @@ func main() {
 		// subsequent CONNECT, no IPC, no file IO.
 		proxySrv.SetExitIP(exitIP)
 		clusterdns.Ensure(ctx)
-		if notifEnabled {
-			// Fire a fresh-exit-IP event without blocking this listener.
-			notif.OnTunnelUp()
-		}
 	})
+	if notifEnabled {
+		// One tunnel_up event per tunnel, once it is Ready with an exit
+		// the egress probe verified; it does not block the tracker.
+		state.SetSightingListener(notif.OnTunnelUp)
+	}
 	if notifEnabled {
 		go notif.Run(ctx)
 	}
@@ -685,4 +677,29 @@ func getEnvInt(name string, def int) int {
 		log.Fatalf("tundler-tunnel: %s=%q is not a non-negative integer", name, v)
 	}
 	return n
+}
+
+// eventData is what the event hook sends for the current tunnel, and
+// whether there is anything to send. An event is a sighting of an exit:
+// it is sent only while the tunnel is Ready, since a tunnel that is
+// draining, rotating or failed still remembers an exit it no longer
+// uses, and only for an exit the egress probe verified, since that is
+// the address a website sees. The address the provider's client
+// reported travels beside it, for sinks that want to compare the two.
+func eventData(snap Snapshot, providerName, nodeIP, podName string) (map[string]any, bool) {
+	if snap.State != StateReady || !snap.CurrentExitVerified || snap.CurrentExitIP == "" {
+		return nil, false
+	}
+	data := map[string]any{
+		"provider_id": providerName,
+		"exit_ip":     snap.CurrentExitIP,
+		"state":       string(snap.State),
+		"location":    snap.CurrentLocation,
+		"node_ip":     nodeIP,
+		"pod":         podName,
+	}
+	if snap.ReportedExitIP != "" {
+		data["reported_ip"] = snap.ReportedExitIP
+	}
+	return data, true
 }

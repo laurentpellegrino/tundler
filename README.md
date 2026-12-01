@@ -254,7 +254,7 @@ Durations accept Go syntax (`1h`, `30m`); `0` disables where noted.
 | `/livez` | GET | `200` while the process is up. |
 | `/readyz` | GET | `200` only when the tunnel is connected and the exit check passed; `503` otherwise. |
 | `/rotate` | POST | Drains, disconnects and reconnects to a fresh exit. |
-| `/status` | GET | JSON: state, location, exit IP, tunnel age, next-rotation countdown, counts, account, region preference. |
+| `/status` | GET | JSON: state, location, exit IP (the address seen from outside once the egress probe answered, `current_exit_verified`; the address the provider's client reported is `reported_exit_ip`), tunnel age, next-rotation countdown, counts, account, region preference. |
 
 ## Add a provider
 

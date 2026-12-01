@@ -65,13 +65,13 @@ func TestBackfillStopsWhenTheTunnelIsReplaced(t *testing.T) {
 	}
 }
 
-func TestBackfillDoesNothingWhenTheExitIsAlreadyKnown(t *testing.T) {
+func TestBackfillDoesNothingWhenTheExitIsAlreadyVerified(t *testing.T) {
 	withBackfillProbe(t, func(context.Context) (string, error) {
-		t.Fatal("no probe when the exit is known")
+		t.Fatal("no probe when the egress probe already saw the exit")
 		return "", nil
 	})
 	st := NewStateTracker("fake")
-	st.RecordTunnelUp("de", "192.0.2.4")
+	st.RecordTunnelExit("de", tunnelExit{IP: "192.0.2.4", Verified: true})
 	backfillExitIP(context.Background(), st, st.TunnelUpCount(), "fake", "", (&noWait{}).wait)
 }
 
@@ -161,7 +161,7 @@ func TestBackfillLeavesATunnelInFlightAlone(t *testing.T) {
 	}
 }
 
-func TestMarkTunnelDeadOnlyFailsTheCurrentExitlessReadyTunnel(t *testing.T) {
+func TestMarkTunnelDeadOnlyFailsTheCurrentUnverifiedReadyTunnel(t *testing.T) {
 	st := NewStateTracker("fake")
 	st.RecordTunnelUp("br", "")
 	old := st.TunnelUpCount()
@@ -173,10 +173,10 @@ func TestMarkTunnelDeadOnlyFailsTheCurrentExitlessReadyTunnel(t *testing.T) {
 	if loc, ok := st.MarkTunnelDead(st.TunnelUpCount()); !ok || loc != "de" || st.Get() != StateFailed {
 		t.Fatalf("MarkTunnelDead = %q, %v, state %s; want de, true, Failed", loc, ok, st.Get())
 	}
-	st.RecordTunnelUp("fr", "192.0.2.4")
+	st.RecordTunnelExit("fr", tunnelExit{IP: "192.0.2.4", Verified: true})
 	st.Set(StateReady)
 	if _, ok := st.MarkTunnelDead(st.TunnelUpCount()); ok {
-		t.Fatal("a tunnel whose exit is known is not dead")
+		t.Fatal("a tunnel whose exit the probe saw is not dead")
 	}
 }
 
@@ -185,14 +185,14 @@ func TestBackfillExitIPRejectsAStaleGeneration(t *testing.T) {
 	st.RecordTunnelUp("br", "")
 	old := st.TunnelUpCount()
 	st.RecordTunnelUp("de", "")
-	if _, ok := st.BackfillExitIP(old, "198.51.100.9"); ok {
+	if _, ok := st.BackfillExitIP(old, "198.51.100.9", true); ok {
 		t.Fatal("an exit found for a previous tunnel must be dropped")
 	}
-	if loc, ok := st.BackfillExitIP(st.TunnelUpCount(), "198.51.100.9"); !ok || loc != "de" || st.SnapshotCurrentExitIP() != "198.51.100.9" {
+	if loc, ok := st.BackfillExitIP(st.TunnelUpCount(), "198.51.100.9", true); !ok || loc != "de" || st.SnapshotCurrentExitIP() != "198.51.100.9" {
 		t.Fatalf("BackfillExitIP = %q, %v; the current tunnel's exit must be recorded with its location de", loc, ok)
 	}
-	if _, ok := st.BackfillExitIP(st.TunnelUpCount(), "198.51.100.10"); ok {
-		t.Fatal("a known exit must not be overwritten")
+	if _, ok := st.BackfillExitIP(st.TunnelUpCount(), "198.51.100.10", true); ok {
+		t.Fatal("a verified exit must not be overwritten")
 	}
 }
 

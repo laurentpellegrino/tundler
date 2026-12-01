@@ -31,6 +31,40 @@ const (
 // listener to call back into the tracker (no deadlock).
 type TunnelUpListener func(exitIP string)
 
+// SightingListener is called once per tunnel, when the tunnel is Ready
+// and its exit is verified: the address the egress probe saw from
+// outside, checked against the pre-VPN one. That moment is the only one
+// at which the exit is known to be what a website sees, so it is the
+// one the event hook announces (tunnel_up). Invoked outside the
+// tracker's lock.
+type SightingListener func()
+
+// tunnelExit is what is known of a tunnel's exit when it comes up.
+type tunnelExit struct {
+	// IP is the exit to use: the address the egress probe saw when it
+	// answered, else the one the provider's client reported, else "".
+	IP string
+	// Verified is true when IP is the probe's answer and differs from
+	// the pre-VPN address. An unverified exit is provisional: it serves
+	// the proxy header and the exit memory until the late lookup
+	// confirms or replaces it, and it is never announced as a sighting.
+	Verified bool
+	// Reported is the address the provider's client reported, "" when
+	// it reports none. For some providers it is the server the client
+	// connects to, not the address a website sees.
+	Reported string
+}
+
+// chooseExit prefers what the probe saw from outside over what the
+// provider's client says. The client's address stands in only while the
+// probe has not answered.
+func chooseExit(reported, observed string) tunnelExit {
+	if observed != "" {
+		return tunnelExit{IP: observed, Verified: true, Reported: reported}
+	}
+	return tunnelExit{IP: reported, Reported: reported}
+}
+
 type StateTracker struct {
 	mu                    sync.RWMutex
 	state                 State
@@ -39,7 +73,10 @@ type StateTracker struct {
 	loggedInAt            time.Time
 	currentLocation       string
 	currentExitIP         string
-	tunnelConnectedAt     time.Time
+	// exitVerified and reportedExitIP: see tunnelExit.
+	exitVerified      bool
+	reportedExitIP    string
+	tunnelConnectedAt time.Time
 	// tunnelUps counts RecordTunnelUp calls, so a late exit-IP lookup
 	// (exitbackfill.go) only applies to the tunnel it was started for.
 	tunnelUps          uint64
@@ -52,6 +89,10 @@ type StateTracker struct {
 	connectionsTotal int
 	lastRotation     *RotationRecord
 	tunnelUpListener TunnelUpListener
+	// sightingListener and announcedTunnel: the listener fires once per
+	// tunnel, announcedTunnel is the tunnelUps value it last fired for.
+	sightingListener SightingListener
+	announcedTunnel  uint64
 	// lastReadyAt is the wall-clock time of the most recent transition
 	// into StateReady. Used by /status for tunnel_age_seconds — the
 	// wedge-guard goroutine owns the "stuck out of Ready" detection
@@ -128,7 +169,12 @@ func (s *StateTracker) Set(state State) {
 		}
 		s.lastReadyAt = now
 	}
+	sighting := s.takeSighting()
 	s.mu.Unlock()
+
+	if sighting != nil {
+		sighting()
+	}
 }
 
 func (s *StateTracker) Get() State {
@@ -181,6 +227,26 @@ func (s *StateTracker) RecordBootLoginJitter(d time.Duration) {
 	s.mu.Unlock()
 }
 
+// takeSighting reports the sighting listener when the current tunnel is
+// Ready with a verified exit and has not been announced yet, and marks
+// it announced. Callers hold the write lock and invoke the listener
+// after releasing it.
+func (s *StateTracker) takeSighting() SightingListener {
+	if s.state != StateReady || !s.exitVerified || s.currentExitIP == "" || s.announcedTunnel == s.tunnelUps {
+		return nil
+	}
+	s.announcedTunnel = s.tunnelUps
+	return s.sightingListener
+}
+
+// SetSightingListener registers the callback fired once per tunnel when
+// it is Ready with a verified exit. Setting nil clears it.
+func (s *StateTracker) SetSightingListener(fn SightingListener) {
+	s.mu.Lock()
+	s.sightingListener = fn
+	s.mu.Unlock()
+}
+
 // RecordTunnelUp captures the location + exit IP of a freshly-established
 // tunnel and starts the tunnel_age_seconds clock. Called once Connect()
 // reports the tunnel is up (Connecting → Ready transition).
@@ -189,18 +255,38 @@ func (s *StateTracker) RecordBootLoginJitter(d time.Duration) {
 // invoked with the new exit IP AFTER the tracker's internal state is
 // updated (and outside the lock so the listener can call back into the
 // tracker if needed). Used to fire xDS pushes on every tunnel-up.
+//
+// The exit recorded this way is unverified: see RecordTunnelExit for a
+// tunnel whose exit the egress probe has seen.
 func (s *StateTracker) RecordTunnelUp(location, exitIP string) {
+	s.RecordTunnelExit(location, tunnelExit{IP: exitIP})
+}
+
+// RecordTunnelExit is RecordTunnelUp with what is known of the exit:
+// whether the egress probe verified it, and the address the provider's
+// client reported.
+func (s *StateTracker) RecordTunnelExit(location string, exit tunnelExit) {
 	s.mu.Lock()
 	s.currentLocation = location
-	s.currentExitIP = exitIP
+	s.currentExitIP = exit.IP
+	s.exitVerified = exit.Verified && exit.IP != ""
+	s.reportedExitIP = exit.Reported
 	s.tunnelConnectedAt = time.Now().UTC()
 	s.tunnelUps++
 	listener := s.tunnelUpListener
 	s.mu.Unlock()
 
 	if listener != nil {
-		listener(exitIP)
+		listener(exit.IP)
 	}
+}
+
+// ExitVerified reports whether the current tunnel's exit is the address
+// the egress probe saw.
+func (s *StateTracker) ExitVerified() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.exitVerified
 }
 
 // TunnelUpCount returns how many tunnels this process has brought up;
@@ -211,36 +297,46 @@ func (s *StateTracker) TunnelUpCount() uint64 {
 	return s.tunnelUps
 }
 
-// BackfillExitIP records ip as the exit of tunnel number gen when that
-// tunnel is still the current one and its exit is still unknown, then
-// fires the tunnel-up listener with it like RecordTunnelUp does (proxy
-// header, tunnel_up event). Reports the tunnel's location and whether ip
-// was recorded.
-func (s *StateTracker) BackfillExitIP(gen uint64, ip string) (string, bool) {
+// BackfillExitIP records ip, an address the egress probe saw after the
+// tunnel came up, as the exit of tunnel number gen when that tunnel is
+// still the current one and its exit is not verified yet. A verified ip
+// (checked against the pre-VPN address) replaces a provisional exit the
+// provider's client reported; an unverified one only fills an exit that
+// is still unknown. The tunnel-up listener hears a changed address like
+// in RecordTunnelUp (proxy header), and the sighting listener the first
+// verified exit of a Ready tunnel (tunnel_up event). Reports the
+// tunnel's location and whether ip was recorded.
+func (s *StateTracker) BackfillExitIP(gen uint64, ip string, verified bool) (string, bool) {
 	s.mu.Lock()
-	if s.tunnelUps != gen || s.currentExitIP != "" || ip == "" {
+	if s.tunnelUps != gen || s.exitVerified || ip == "" || (s.currentExitIP != "" && !verified) {
 		s.mu.Unlock()
 		return "", false
 	}
+	changed := s.currentExitIP != ip
 	s.currentExitIP = ip
+	s.exitVerified = verified
 	location := s.currentLocation
 	listener := s.tunnelUpListener
+	sighting := s.takeSighting()
 	s.mu.Unlock()
 
-	if listener != nil {
+	if changed && listener != nil {
 		listener(ip)
+	}
+	if sighting != nil {
+		sighting()
 	}
 	return location, true
 }
 
 // MarkTunnelDead moves tunnel number gen from Ready to Failed when it is
-// still the current tunnel and its exit is still unknown, so the
+// still the current tunnel and its exit is still not verified, so the
 // watchdog replaces it. Reports the tunnel's location and whether the
 // state changed; a rotation or reconnect in flight is left alone.
 func (s *StateTracker) MarkTunnelDead(gen uint64) (string, bool) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.tunnelUps != gen || s.currentExitIP != "" || s.state != StateReady {
+	if s.tunnelUps != gen || s.exitVerified || s.state != StateReady {
 		return "", false
 	}
 	s.state = StateFailed
@@ -321,6 +417,8 @@ func (s *StateTracker) Snapshot() Snapshot {
 		CurrentCountry:               s.currentCountry,
 		CurrentLocation:              s.currentLocation,
 		CurrentExitIP:                s.currentExitIP,
+		CurrentExitVerified:          s.exitVerified,
+		ReportedExitIP:               s.reportedExitIP,
 		RotationCountTotal:           s.rotationCountTotal,
 		ConnectionsTotal:             s.connectionsTotal,
 		LastRotation:                 s.lastRotation,
@@ -388,11 +486,18 @@ type Snapshot struct {
 	// PreferredCountry is the preference walk's ISO pick for the current
 	// tunnel ("" / absent when the random fallback won); CurrentCountry
 	// is the best-effort ISO mapping of CurrentLocation.
-	FleetSlot             *int   `json:"fleet_slot,omitempty"`
-	PreferredCountry      string `json:"preferred_country,omitempty"`
-	CurrentCountry        string `json:"current_country,omitempty"`
-	CurrentLocation       string `json:"current_location,omitempty"`
-	CurrentExitIP         string `json:"current_exit_ip,omitempty"`
+	FleetSlot        *int   `json:"fleet_slot,omitempty"`
+	PreferredCountry string `json:"preferred_country,omitempty"`
+	CurrentCountry   string `json:"current_country,omitempty"`
+	CurrentLocation  string `json:"current_location,omitempty"`
+	CurrentExitIP    string `json:"current_exit_ip,omitempty"`
+	// CurrentExitVerified is true when CurrentExitIP is the address the
+	// egress probe saw from outside, checked against the pre-VPN one;
+	// false while it is only what the provider's client reported.
+	// ReportedExitIP is that reported address, absent when the client
+	// reports none.
+	CurrentExitVerified   bool   `json:"current_exit_verified"`
+	ReportedExitIP        string `json:"reported_exit_ip,omitempty"`
 	TunnelAgeSeconds      int    `json:"tunnel_age_seconds"`
 	NextRotationInSeconds int    `json:"next_rotation_in_seconds"`
 	RotationCountTotal    int    `json:"rotation_count_total"`

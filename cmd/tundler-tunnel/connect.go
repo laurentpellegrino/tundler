@@ -156,7 +156,8 @@ func connectTunnelAt(ctx context.Context, prov provider.VPNProvider, state *Stat
 		noteFailingLocation(providerName, location, "connected without a working exit again", failing.connectFailed(location))
 		return location, fmt.Errorf("connect succeeded but %w (provider=%s location=%s)", err, providerName, location)
 	}
-	exitIP := exitIPOrProbe(status.IP, observed)
+	exit := chooseExit(status.IP, observed)
+	exitIP := exit.IP
 	if exitIP != "" {
 		// Without an exit the late lookup decides: it forgets the
 		// location's failures once it finds one, and counts a failure
@@ -170,8 +171,8 @@ func connectTunnelAt(ctx context.Context, prov provider.VPNProvider, state *Stat
 	throttle.clear()
 	state.SetAuthHold(time.Time{})
 	advised.clear()
-	state.RecordTunnelUp(location, exitIP)
-	if exitIP == "" {
+	state.RecordTunnelExit(location, exit)
+	if !exit.Verified {
 		startExitIPBackfill(ctx, state, providerName, baselineEgressIP)
 	}
 	state.RecordCountry(preferredCountry, currentCountry(location))
@@ -235,17 +236,6 @@ func noteRefusedExit(location, country, exitIP string) bool {
 	log.Printf("tundler-tunnel: exit %s refused by the upstream — prefix %s avoided for %s, location=%s country=%s cooled for %s, region walk moves on",
 		exitIP, exitKey(exitIP), exits.refusedTTL, location, country, blocked.ttl)
 	return true
-}
-
-// exitIPOrProbe prefers the provider CLI's self-reported IP, falling back to
-// the contract probe's observed egress IP when the CLI doesn't report one
-// (OpenVPN-based providers like veepn/windscribe). Without this the recorded
-// exit IP is empty and downstream consumers (e.g. the event hook) get nothing.
-func exitIPOrProbe(reported, observed string) string {
-	if reported != "" {
-		return reported
-	}
-	return observed
 }
 
 // loginInitialWithRetry runs the BOOT login: it retries prov.Login until it
@@ -502,7 +492,8 @@ func connectWithRetry(ctx context.Context, prov provider.VPNProvider, state *Sta
 				}
 				continue
 			}
-			exitIP := exitIPOrProbe(status.IP, observed)
+			exit := chooseExit(status.IP, observed)
+			exitIP := exit.IP
 			if exitIP != "" {
 				failing.succeeded(location)
 			}
@@ -522,8 +513,8 @@ func connectWithRetry(ctx context.Context, prov provider.VPNProvider, state *Sta
 			throttle.clear()
 			state.SetAuthHold(time.Time{})
 			advised.clear()
-			state.RecordTunnelUp(location, exitIP)
-			if exitIP == "" {
+			state.RecordTunnelExit(location, exit)
+			if !exit.Verified {
 				startExitIPBackfill(ctx, state, providerName, baselineEgressIP)
 			}
 			state.RecordCountry(preferredCountry, currentCountry(location))

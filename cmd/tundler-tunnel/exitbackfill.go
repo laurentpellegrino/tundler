@@ -2,26 +2,41 @@ package main
 
 // Late exit-IP lookup.
 //
-// The exit IP comes from the provider CLI or, for providers whose CLI
-// does not report it, from the post-connect egress probe. When that
-// probe times out the contract soft-passes and the tunnel used to run
-// with no exit IP until its next rotation, 6-8 h later: /status, the
-// CONNECT proxy's exit header and the tunnel_up event all carried an
-// empty exit, so clients could not tell exits apart and the event sinks
-// never learnt that exit at all. Soft-passes are routine on a few
+// A tunnel's exit is the address a website sees, which only the egress
+// probe can tell: it asks a public endpoint through the tunnel, over the
+// same path as the traffic the proxy carries. What the provider's client
+// reports is not that for every provider (for some it is the server the
+// client connects to), so it only stands in while the probe has not
+// answered: it serves the proxy's exit header and the exit memory, and
+// it is never announced to the event sinks.
+//
+// The probe runs right after the connect. When it times out the contract
+// soft-passes, and the tunnel used to keep whatever the client said, or
+// nothing at all for the providers whose client says nothing, until its
+// next rotation 6-8 h later: clients could not tell exits apart, and the
+// event sinks never learnt that exit. Soft-passes are routine on a few
 // providers (one pod logged 28 in 48 h).
 //
-// So when a tunnel comes up without an exit IP, a goroutine keeps
+// So when a tunnel comes up without a verified exit, a goroutine keeps
 // probing in the background (15 s, 30 s, 60 s, then every 2 min) until
-// it gets one, the tunnel is replaced, or the process stops.
+// it gets an answer, the tunnel is replaced, or the process stops.
 //
-// A tunnel whose probes keep failing is usually one that carries no
-// traffic: the proxy watchdog cannot see that when the clients use
-// another listener, and one such tunnel sat Ready for 38 min until its
-// client gave up on it. So once the probes have failed for
-// backfillGiveUpAfter, the tunnel is marked Failed and the watchdog
-// replaces it. A probe that returns the pre-VPN baseline is a leak,
-// not an exit, and fails the tunnel the same way.
+// What happens when the probes keep failing depends on what the tunnel
+// already has:
+//
+//   - No exit at all: such a tunnel usually carries no traffic. The
+//     proxy watchdog cannot see that when the clients use another
+//     listener, and one such tunnel sat Ready for 38 min until its
+//     client gave up on it. So once the probes have failed for
+//     backfillGiveUpAfter, the tunnel is marked Failed and the watchdog
+//     replaces it.
+//   - An exit its provider's client reported: the tunnel is left as it
+//     is, with that provisional exit, and simply never announced.
+//
+// A probe that returns the pre-VPN baseline is a leak, not an exit, and
+// fails the tunnel in both cases. Without a baseline to compare with, an
+// answer cannot be verified: it still fills an unknown exit, as before,
+// but it never replaces a reported one and is never announced.
 //
 // A connect without an exit is not a success at its location until the
 // lookup finds one: counting it as one cleared the location's earlier
@@ -49,7 +64,8 @@ const backfillGiveUpAfter = 9 * time.Minute
 var probeExitForBackfill = probeContractEgressIP
 
 // startExitIPBackfill looks the current tunnel's exit IP up in the
-// background. Call it right after RecordTunnelUp with an empty exit.
+// background. Call it right after recording a tunnel whose exit is not
+// verified.
 func startExitIPBackfill(ctx context.Context, state *StateTracker, providerName, baseline string) {
 	gen := state.TunnelUpCount()
 	go backfillExitIP(ctx, state, gen, providerName, baseline, sleepCtx)
@@ -76,14 +92,20 @@ func backfillExitIP(ctx context.Context, state *StateTracker, gen uint64, provid
 			return
 		}
 		waited += d
-		if state.TunnelUpCount() != gen || state.SnapshotCurrentExitIP() != "" {
-			return // replaced, or the exit became known another way
+		if state.TunnelUpCount() != gen || state.ExitVerified() {
+			return // replaced, or the exit became verified another way
 		}
+		provisional := state.SnapshotCurrentExitIP()
 		ip, err := probeExitForBackfill(ctx)
 		if err != nil || ip == "" {
 			if waited >= backfillGiveUpAfter {
 				if err == nil {
 					err = errors.New("empty answer")
+				}
+				if provisional != "" {
+					log.Printf("tundler-tunnel: provider=%s exit ip %s is still only what the client reported after %d probes over %s (last: %v); keeping the tunnel, not announcing it",
+						providerName, provisional, attempt+1, waited, err)
+					return
 				}
 				failDeadTunnel(state, gen, providerName,
 					fmt.Sprintf("no exit ip after %d probes over %s (last: %v)", attempt+1, waited, err))
@@ -99,18 +121,25 @@ func backfillExitIP(ctx context.Context, state *StateTracker, gen uint64, provid
 				fmt.Sprintf("late exit-ip lookup saw the pre-VPN baseline %s, traffic is not tunneled", ip))
 			return
 		}
-		if location, ok := state.BackfillExitIP(gen, ip); ok {
+		// Only an answer checked against the baseline is a verified exit.
+		if location, ok := state.BackfillExitIP(gen, ip, baseline != ""); ok {
 			failing.succeeded(location)
 			exits.rememberAt(location, ip)
-			log.Printf("tundler-tunnel: exit ip %s found %s after the tunnel came up (probe %d)",
-				ip, time.Since(start).Round(time.Second), attempt+1)
+			switch {
+			case provisional != "" && provisional != ip:
+				log.Printf("tundler-tunnel: exit ip %s seen from outside %s after the tunnel came up (probe %d), in place of %s which the client reported",
+					ip, time.Since(start).Round(time.Second), attempt+1, provisional)
+			default:
+				log.Printf("tundler-tunnel: exit ip %s found %s after the tunnel came up (probe %d)",
+					ip, time.Since(start).Round(time.Second), attempt+1)
+			}
 		}
 		return
 	}
 }
 
 // failDeadTunnel hands tunnel number gen to the watchdog when it is
-// still the current, exit-less, Ready tunnel, and counts a failure
+// still the current Ready tunnel and its exit is not verified, and counts a failure
 // against its location like a connect that came up without a working
 // exit.
 func failDeadTunnel(state *StateTracker, gen uint64, providerName, why string) {
