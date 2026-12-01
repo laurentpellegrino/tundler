@@ -295,21 +295,28 @@ func settle(ctx context.Context, a *api, p *hostedProxy, rotate bool, country st
 			if e != nil {
 				p.Exit = e
 			}
+			shared.Debugf("urnetwork: moved to another exit of %s instead", current)
 			return p, current, nil
 		} else if errors.Is(rerr, errKeyRefused) {
 			return p, current, rerr
+		} else {
+			shared.Debugf("urnetwork: no other exit in %s either (%v)", current, rerr)
 		}
 	}
 	// A proxy in the country that always has some.
 	if country != fallbackCountry && current != fallbackCountry {
 		if moved, perr := place(ctx, a, p, rotate, fallbackCountry); perr == nil {
+			shared.Debugf("urnetwork: made a proxy in %s instead", fallbackCountry)
 			return moved, fallbackCountry, nil
 		} else if errors.Is(perr, errKeyRefused) {
 			return p, current, perr
+		} else {
+			shared.Debugf("urnetwork: nothing in %s either (%v)", fallbackCountry, perr)
 		}
 	}
 	// The proxy the pod has still works, on the exit it had.
 	if p != nil && current != "" {
+		shared.Debugf("urnetwork: kept the proxy in %s, exit unchanged", current)
 		return p, current, nil
 	}
 	return p, country, err
