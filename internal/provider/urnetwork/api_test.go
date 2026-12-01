@@ -12,9 +12,11 @@ import (
 // fakeVendor is a stand-in for the vendor's API holding a list of
 // proxies.
 type fakeVendor struct {
-	t        *testing.T
-	proxies  []map[string]any
-	creates  int
+	t       *testing.T
+	proxies []map[string]any
+	creates int
+	// Countries with no exit to give, besides "zz" which never has one.
+	dry      map[string]bool
 	removes  int
 	rotates  int
 	rotateAs map[string]any // the `error` of the next rotate, if any
@@ -40,7 +42,7 @@ func (f *fakeVendor) server() *httptest.Server {
 			}
 			state, _ := cfg["initial_device_state"].(map[string]any)
 			country, _ := state["country_code"].(string)
-			if country == "zz" {
+			if country == "zz" || f.dry[country] {
 				out = map[string]any{"error": map[string]any{"no_unique_supply": true, "message": "nothing there"}}
 				break
 			}
@@ -129,6 +131,54 @@ func TestPlaceMakesMovesAndReplacesThePodsProxy(t *testing.T) {
 	}
 	if left, _ := a.proxies(ctx); len(left) != 2 {
 		t.Errorf("%d proxies left at the vendor, want this pod's and the other pod's", len(left))
+	}
+}
+
+func TestSettleFindsAnExitWhenTheCountryAskedHasNone(t *testing.T) {
+	t.Setenv("POD_NAME", "tunnel-urnetwork-3")
+	f := &fakeVendor{t: t, dry: map[string]bool{}}
+	ts := f.server()
+	defer ts.Close()
+	a := newAPI("the-key")
+	a.base = ts.URL
+	ctx := t.Context()
+
+	// A pod with no proxy yet: one is made in the largest country.
+	p, country, err := settle(ctx, a, nil, false, "zz")
+	if err != nil || country != "us" || p == nil || p.ClientID != "c-1" {
+		t.Fatalf("first connect: %+v in %q, %v", p, country, err)
+	}
+	// Its proxy is in "us" and has been used: asked for a dry country, it
+	// moves to another exit where it is (the fake's rotate answers "de",
+	// the country is what matters here).
+	p.Exit.Country = "us"
+	moved, country, err := settle(ctx, a, p, true, "zz")
+	if err != nil || country != "us" || moved.ClientID != "c-1" || f.rotates != 1 || f.creates != 1 {
+		t.Fatalf("move within the country: %+v in %q, %v, %d rotates, %d creates", moved, country, err, f.rotates, f.creates)
+	}
+	// A proxy elsewhere, and the vendor refuses to move it (asked too
+	// soon): it is made anew in the largest country.
+	moved.Exit.Country = "de"
+	f.rotateAs = map[string]any{"rate_limited": true, "message": "once a minute"}
+	anew, country, err := settle(ctx, a, moved, true, "zz")
+	if err != nil || country != "us" || anew.ClientID != "c-2" || f.removes != 1 {
+		t.Fatalf("made anew: %+v in %q, %v, %d removes", anew, country, err, f.removes)
+	}
+	// Nothing anywhere: the pod keeps the proxy it has, exit unchanged.
+	anew.Exit.Country = "de"
+	f.dry["us"] = true
+	kept, country, err := settle(ctx, a, anew, true, "zz")
+	if err != nil || country != "de" || kept.ClientID != "c-2" || f.removes != 1 || f.creates != 2 {
+		t.Fatalf("kept: %+v in %q, %v, %d removes, %d creates", kept, country, err, f.removes, f.creates)
+	}
+	// Nothing anywhere and no proxy: the vendor's refusal comes out.
+	if _, _, err := settle(ctx, a, nil, false, "zz"); !errors.Is(err, errNoSupply) {
+		t.Errorf("no proxy and nothing to give: %v", err)
+	}
+	// A refused key is never papered over.
+	f.refuse = true
+	if _, _, err := settle(ctx, a, kept, true, "fr"); !errors.Is(err, errKeyRefused) {
+		t.Errorf("refused key: %v", err)
 	}
 }
 

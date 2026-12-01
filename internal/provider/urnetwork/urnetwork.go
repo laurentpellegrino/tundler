@@ -20,7 +20,10 @@
 //     shared with no other proxy of the account. A location is a country
 //     where members provide. A rotation within the country asks the
 //     vendor to move the proxy to another exit; a rotation to another
-//     country replaces the proxy by one made there (api.go).
+//     country replaces the proxy by one made there (api.go). A country
+//     with no exit to give does not leave the pod without a tunnel: the
+//     proxy moves within its own country, or to the largest one, or
+//     stays where it is (settle).
 //   - field `url`: a proxy made by hand. It has the location it was
 //     made with, so there is one pseudo-location ("auto"), and a
 //     rotation only reconnects: such a proxy keeps its exit.
@@ -262,6 +265,56 @@ func place(ctx context.Context, a *api, p *hostedProxy, rotate bool, country str
 	return &created, nil
 }
 
+// fallbackCountry is where a proxy is made when the country asked has no
+// exit to give: by far the largest pool of providers.
+const fallbackCountry = "us"
+
+// settle is place with a way out. Many countries the vendor lists have
+// no spare exit when one is asked for (or the proxy was moved less than
+// a minute ago): rather than leave the pod without a tunnel, the proxy
+// is then moved to another exit of the country it is in, else made anew
+// in fallbackCountry, else kept as it is, its exit unchanged. It returns
+// the country the proxy ends up in. A pod with no proxy yet and nowhere
+// to make one gets the vendor's refusal.
+func settle(ctx context.Context, a *api, p *hostedProxy, rotate bool, country string) (*hostedProxy, string, error) {
+	placed, err := place(ctx, a, p, rotate, country)
+	if err == nil {
+		return placed, country, nil
+	}
+	if !errors.Is(err, errNoSupply) && !errors.Is(err, errRateLimited) {
+		return placed, country, err
+	}
+	shared.Debugf("urnetwork: %s has nothing to give (%v)", country, err)
+	current := ""
+	if p != nil && p.Exit != nil {
+		current = strings.ToLower(p.Exit.Country)
+	}
+	// Another exit where the proxy already is.
+	if current != "" && current != country && rotate {
+		if e, rerr := a.rotate(ctx, p.ClientID); rerr == nil {
+			if e != nil {
+				p.Exit = e
+			}
+			return p, current, nil
+		} else if errors.Is(rerr, errKeyRefused) {
+			return p, current, rerr
+		}
+	}
+	// A proxy in the country that always has some.
+	if country != fallbackCountry && current != fallbackCountry {
+		if moved, perr := place(ctx, a, p, rotate, fallbackCountry); perr == nil {
+			return moved, fallbackCountry, nil
+		} else if errors.Is(perr, errKeyRefused) {
+			return p, current, perr
+		}
+	}
+	// The proxy the pod has still works, on the exit it had.
+	if p != nil && current != "" {
+		return p, current, nil
+	}
+	return p, country, err
+}
+
 // Login reads the account. With an API key it also loads the countries
 // and finds the proxy this pod made before a restart, if any; with a URL
 // the token is only checked by the first Connect.
@@ -340,20 +393,19 @@ func (URnetwork) Connect(ctx context.Context, want string) provider.Status {
 			}
 		}
 		failed := provider.Status{Provider: name, Location: loc}
-		placed, err := place(ctx, a, p, rotate, loc)
+		placed, country, err := settle(ctx, a, p, rotate, loc)
 		mu.Lock()
 		own = placed
 		mu.Unlock()
 		if err != nil {
-			// Asked too soon, or no other exit in the country: this
-			// location has nothing new to give and the runtime goes
-			// elsewhere.
 			shared.Debugf("%v", err)
 			if errors.Is(err, errKeyRefused) {
 				failed.AuthFailed = true
 			}
 			return failed
 		}
+		// The country the pod's proxy is in, which may not be the one asked.
+		loc = country
 		parsed, err := parseProxyURL(placed.URL)
 		if err != nil {
 			shared.Debugf("urnetwork: the API returned an unusable proxy URL: %v", err)
