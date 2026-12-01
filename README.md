@@ -76,7 +76,11 @@ Provider notes (only where it matters):
   `de` leaves from a member's home connection, `de-hosting` from a data
   centre.
 - **norton** — the Norton VPN / SurfEasy (Gen Digital) backend; a per-device
-  OpenVPN username and password, the static CA baked in.
+  OpenVPN username and password, the static CA baked in. The daily
+  `update-norton-servers` run re-issues the password of the device it runs as
+  and stores the new one where that device's tunnel reads it; the provider
+  re-reads its credential from the accounts directory at every connect, so the
+  tunnel picks it up without a restart once the Secret volume refreshes.
 - **privadovpn** — the vendor's public per-server configs, baked at build
   time; a location is a city (`nl-ams`) and holds one to ten servers.
 - **protonvpn** — connects against Proton's server catalog; `PROTON_FEATURE_FILTER`

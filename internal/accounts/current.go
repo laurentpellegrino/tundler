@@ -3,6 +3,7 @@ package accounts
 import (
 	"fmt"
 	"os"
+	"path/filepath"
 	"regexp"
 	"strconv"
 	"sync"
@@ -82,6 +83,33 @@ func Current(providerName string) (*Account, error) {
 		return nil, fmt.Errorf("%w for provider %s", ErrNoAccounts, providerName)
 	}
 	return acct, nil
+}
+
+// Fresh returns the selected account with its fields re-read from the
+// accounts directory. Which account this pod owns does not change; only
+// the field values are re-read, so a credential the operator rotated in
+// the projected Secret is used at the next connect without restarting
+// the pod (kubelet refreshes a Secret volume in place). When the
+// account did not come from the directory, or its directory cannot be
+// read right now, the copy pinned at boot is returned.
+func Fresh(providerName string) (*Account, error) {
+	acct, err := Current(providerName)
+	if err != nil {
+		return nil, err
+	}
+	selMu.Lock()
+	fromDir := selDone && selSource == "dir"
+	selMu.Unlock()
+	if !fromDir {
+		return acct, nil
+	}
+	fresh, err := loadAccountDir(filepath.Join(DirFromEnv(), acct.ID), acct.ID)
+	if err != nil || len(fresh.Fields) == 0 {
+		return acct, nil
+	}
+	fresh.Slots = acct.Slots
+	fresh.legacyHint = acct.legacyHint
+	return &fresh, nil
 }
 
 // Source reports where the current selection came from

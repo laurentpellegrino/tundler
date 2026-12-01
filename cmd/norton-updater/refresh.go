@@ -10,7 +10,13 @@ package main
 //	POST https://cloudconnect2.norton.com/cloudconnect/silent/v2/RefreshServiceResponse
 //
 // The response carries a vpn_passage block whose data.token.access_token is a
-// fresh Bearer JWT for the discovery API. All of the identity/license inputs are
+// fresh Bearer JWT for the discovery API.
+//
+// The same block also carries the device's OpenVPN credential, and the backend
+// issues a NEW device_password on every call: the previous one stops working.
+// A tunnel that connects with this device's credential therefore needs the new
+// password after each run, which is why the updater can write it out
+// (NORTON_CREDENTIAL_OUT, see main.go) for the workflow to store. All of the identity/license inputs are
 // static per seat (captured once at provisioning), so a scheduled job can refresh
 // the catalog unattended. The runtime tunnel still needs none of this.
 //
@@ -50,9 +56,17 @@ const (
 	refreshUserAgent   = "Ktor client"
 )
 
-// refreshDiscoveryToken mints a fresh discovery Bearer JWT via the cloudconnect
-// silent refresh. It returns the access token from the vpn_passage block.
-func refreshDiscoveryToken(ctx context.Context, hc *http.Client) (string, error) {
+// passage is what the silent refresh hands back: the discovery token and the
+// device's OpenVPN credential, re-issued by this very call.
+type passage struct {
+	Token    string
+	Username string // device_udid
+	Password string // device_password
+}
+
+// refreshPassage mints a fresh discovery Bearer JWT via the cloudconnect
+// silent refresh and returns it with the re-issued device credential.
+func refreshPassage(ctx context.Context, hc *http.Client) (passage, error) {
 	fingerprint := strings.TrimSpace(os.Getenv("NORTON_FINGERPRINT"))
 	endpointID := strings.TrimSpace(os.Getenv("NORTON_ENDPOINT_ID"))
 	psn := strings.TrimSpace(os.Getenv("NORTON_LICENSE_PSN"))
@@ -63,7 +77,7 @@ func refreshDiscoveryToken(ctx context.Context, hc *http.Client) (string, error)
 	// "JsonEncodingError" (-727). It is a static seed captured at provisioning.
 	certSerial := strings.TrimSpace(os.Getenv("NORTON_CERTIFICATE_SERIAL"))
 	if fingerprint == "" || endpointID == "" || psn == "" || consumerID == "" || productSKU == "" || certSerial == "" {
-		return "", fmt.Errorf("headless refresh needs NORTON_FINGERPRINT, NORTON_ENDPOINT_ID, NORTON_LICENSE_PSN, NORTON_LICENSE_CONSUMER_ID, NORTON_LICENSE_PRODUCT_SKU and NORTON_CERTIFICATE_SERIAL")
+		return passage{}, fmt.Errorf("headless refresh needs NORTON_FINGERPRINT, NORTON_ENDPOINT_ID, NORTON_LICENSE_PSN, NORTON_LICENSE_CONSUMER_ID, NORTON_LICENSE_PRODUCT_SKU and NORTON_CERTIFICATE_SERIAL")
 	}
 	tenantID := envOr("NORTON_TENANT_ID", defaultTenantID)
 	partnerID := envOr("NORTON_PARTNER_ID", defaultPartnerID)
@@ -111,14 +125,14 @@ func refreshDiscoveryToken(ctx context.Context, hc *http.Client) (string, error)
 	}
 	raw, err := json.Marshal(body)
 	if err != nil {
-		return "", err
+		return passage{}, err
 	}
 	if os.Getenv("NORTON_REFRESH_DEBUG") == "1" {
 		fmt.Fprintf(os.Stderr, "norton-updater: refresh request body: %s\n", string(raw))
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, cloudConnectBase+silentRefreshPath, bytes.NewReader(raw))
 	if err != nil {
-		return "", err
+		return passage{}, err
 	}
 	req.Header.Set("Accept", "application/json")
 	req.Header.Set("Content-Type", "application/json")
@@ -138,14 +152,14 @@ func refreshDiscoveryToken(ctx context.Context, hc *http.Client) (string, error)
 
 	resp, err := hc.Do(req)
 	if err != nil {
-		return "", err
+		return passage{}, err
 	}
 	defer resp.Body.Close()
 	respBody, _ := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if resp.StatusCode != http.StatusOK {
-		return "", fmt.Errorf("silent refresh: status %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
+		return passage{}, fmt.Errorf("silent refresh: status %d: %s", resp.StatusCode, strings.TrimSpace(string(respBody)))
 	}
-	token, err := extractPassageToken(respBody)
+	p, err := extractPassage(respBody)
 	if err != nil {
 		if os.Getenv("NORTON_REFRESH_DEBUG") == "1" {
 			head := respBody
@@ -154,21 +168,22 @@ func refreshDiscoveryToken(ctx context.Context, hc *http.Client) (string, error)
 			}
 			fmt.Fprintf(os.Stderr, "norton-updater: refresh response head: %s\n", string(head))
 		}
-		return "", fmt.Errorf("silent refresh: %w", err)
+		return passage{}, fmt.Errorf("silent refresh: %w", err)
 	}
-	return token, nil
+	return p, nil
 }
 
-// extractPassageToken pulls data[].Data.vpn_passage.response.data.token.access_token
-// out of a RefreshServiceResponse body.
-func extractPassageToken(body []byte) (string, error) {
+// extractPassage pulls data[].Data.vpn_passage.response.data out of a
+// RefreshServiceResponse body: token.access_token and the credentials block.
+// The token is required; the credential is returned when present.
+func extractPassage(body []byte) (passage, error) {
 	var out struct {
 		Data []struct {
 			Data json.RawMessage `json:"Data"`
 		} `json:"data"`
 	}
 	if err := json.Unmarshal(body, &out); err != nil {
-		return "", fmt.Errorf("decode: %w", err)
+		return passage{}, fmt.Errorf("decode: %w", err)
 	}
 	for _, job := range out.Data {
 		if !bytes.Contains(job.Data, []byte("vpn_passage")) {
@@ -181,6 +196,10 @@ func extractPassageToken(body []byte) (string, error) {
 						Token struct {
 							AccessToken string `json:"access_token"`
 						} `json:"token"`
+						Credentials struct {
+							DeviceUDID     string `json:"device_udid"`
+							DevicePassword string `json:"device_password"`
+						} `json:"credentials"`
 					} `json:"data"`
 				} `json:"response"`
 			} `json:"vpn_passage"`
@@ -188,11 +207,16 @@ func extractPassageToken(body []byte) (string, error) {
 		if err := json.Unmarshal(job.Data, &wrap); err != nil {
 			continue
 		}
-		if t := wrap.VPNPassage.Response.Data.Token.AccessToken; t != "" {
-			return t, nil
+		d := wrap.VPNPassage.Response.Data
+		if d.Token.AccessToken != "" {
+			return passage{
+				Token:    d.Token.AccessToken,
+				Username: strings.TrimSpace(d.Credentials.DeviceUDID),
+				Password: strings.TrimSpace(d.Credentials.DevicePassword),
+			}, nil
 		}
 	}
-	return "", fmt.Errorf("response carried no vpn_passage access_token")
+	return passage{}, fmt.Errorf("response carried no vpn_passage access_token")
 }
 
 func envOr(key, def string) string {
@@ -214,4 +238,3 @@ func newUUID() string {
 	s := hex.EncodeToString(b[:])
 	return fmt.Sprintf("%s-%s-%s-%s-%s", s[0:8], s[8:12], s[12:16], s[16:20], s[20:32])
 }
-

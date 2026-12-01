@@ -10,7 +10,10 @@
 // subscription is activated on a device; the username carries the account's
 // tenant id. Credentials come one of two ways:
 //
-//   - stored: NORTON_USERNAME / NORTON_PASSWORD (a device pair harvested once);
+//   - stored: NORTON_USERNAME / NORTON_PASSWORD (a device pair harvested once),
+//     re-read from the accounts directory at every connect: the backend issues
+//     a new password for a device each time its catalog refresh runs for it,
+//     and the stored value is replaced, so the next connect must use it;
 //   - self-provisioned: NORTON_PRODUCT_KEY alone, from which the provider
 //     activates a device and mints the pair headlessly (see onboard.go). The
 //     result is cached in the run dir so a restart reuses the seat.
@@ -23,10 +26,12 @@ package norton
 
 import (
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"log"
 	"math/rand"
 	"os"
 	"path/filepath"
@@ -119,17 +124,39 @@ func init() {
 	}))
 }
 
+// lastPassword is a digest of the stored password used at the previous connect,
+// so a replaced one is noticed in the log (never the value itself).
+var (
+	lastPasswordMu sync.Mutex
+	lastPassword   [sha256.Size]byte
+	lastPasswordOK bool
+)
+
+func notePassword(p string) {
+	sum := sha256.Sum256([]byte(p))
+	lastPasswordMu.Lock()
+	changed := lastPasswordOK && sum != lastPassword
+	lastPassword, lastPasswordOK = sum, true
+	lastPasswordMu.Unlock()
+	if changed {
+		log.Printf("norton: the stored device password was replaced since the last connect; using the new one")
+	}
+}
+
 // getCredentials resolves the OpenVPN username/password and (optionally) the CA.
-// An explicit username/password wins (a pre-minted device credential); otherwise
-// the provider self-provisions from the product key and caches the result.
+// An explicit username/password wins (a pre-minted device credential), read
+// fresh from the accounts directory so a replaced password is used at once;
+// otherwise the provider self-provisions from the product key and caches the
+// result.
 func getCredentials(ctx context.Context) (user, pass, ca string, err error) {
-	acct, err := accounts.Current(name)
+	acct, err := accounts.Fresh(name)
 	if err != nil {
 		return "", "", "", err
 	}
 	u, okU := acct.Line(accounts.FieldUsername)
 	p, okP := acct.Line(accounts.FieldPassword)
 	if okU && okP {
+		notePassword(p)
 		return u, p, "", nil
 	}
 	key, okK := acct.Line(fieldProductKey)

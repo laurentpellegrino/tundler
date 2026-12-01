@@ -18,6 +18,12 @@ name: Update Norton servers
 #     to this repo's main branch; the namespace comes from the
 #     OPENBAO_VPN_NAMESPACE repo secret so it never appears in this public file.
 #     See refresh.go and ONBOARD_PROTOCOL.md.
+#   - Credential write-back: the refresh re-issues the OpenVPN password of the
+#     device it runs as, and the previous password stops working. That device
+#     is also a tunnel's (vpn/norton/pod-0), so the new credential is stored
+#     there right after the run (role grant: create/read/update on that one
+#     path). The tunnel re-reads its credential at every connect, so it heals
+#     on its own once the cluster secret syncs.
 
 on:
   workflow_dispatch:
@@ -28,11 +34,19 @@ permissions:
   contents: write   # upload to the GH release
   id-token: write   # for vault-action JWT auth
 
+# Two runs at once would re-issue the password twice and could store the
+# older one last.
+concurrency:
+  group: update-norton-servers
+  cancel-in-progress: false
+
 jobs:
   update-norton-servers:
     runs-on: ubuntu-latest
     env:
       RELEASE_TAG: norton-servers
+      # Where the tunnel that shares the refresh device reads its credential.
+      CREDENTIAL_PATH: vpn/norton/pod-0
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -54,6 +68,8 @@ jobs:
           role: tundler
           namespace: ${{ secrets.OPENBAO_VPN_NAMESPACE }}
           jwtGithubAudience: https://github.com/laurentpellegrino
+          # Export the short-lived OpenBao token for the credential write-back.
+          exportToken: true
           secrets: |
             kv/data/vpn/norton se_api_key | NORTON_SE_API_KEY ;
             kv/data/vpn/norton fingerprint | NORTON_FINGERPRINT ;
@@ -61,7 +77,8 @@ jobs:
             kv/data/vpn/norton license_psn | NORTON_LICENSE_PSN ;
             kv/data/vpn/norton license_consumer_id | NORTON_LICENSE_CONSUMER_ID ;
             kv/data/vpn/norton license_product_sku | NORTON_LICENSE_PRODUCT_SKU ;
-            kv/data/vpn/norton certificate_serial | NORTON_CERTIFICATE_SERIAL
+            kv/data/vpn/norton certificate_serial | NORTON_CERTIFICATE_SERIAL ;
+            kv/data/vpn/norton/pod-0 username | NORTON_TUNNEL_USERNAME
 
       - name: Build servers.json from discovery
         env:
@@ -72,11 +89,49 @@ jobs:
           NORTON_LICENSE_CONSUMER_ID: ${{ env.NORTON_LICENSE_CONSUMER_ID }}
           NORTON_LICENSE_PRODUCT_SKU: ${{ env.NORTON_LICENSE_PRODUCT_SKU }}
           NORTON_CERTIFICATE_SERIAL: ${{ env.NORTON_CERTIFICATE_SERIAL }}
+          NORTON_CREDENTIAL_OUT: ${{ runner.temp }}/norton-credential.json
         run: |
           go run ./cmd/norton-updater > /tmp/servers.json
           n=$(python3 -c "import json;print(len(json.load(open('/tmp/servers.json'))))")
           echo "built $n servers"
           if [ "$n" -lt 20 ]; then echo "too few servers, aborting" >&2; exit 1; fi
+
+      # Runs even when the catalog build failed: the password was re-issued as
+      # soon as the token was minted, so the tunnel needs the new one either way.
+      - name: Store the re-issued device credential in OpenBao
+        if: always()
+        env:
+          CREDENTIAL_FILE: ${{ runner.temp }}/norton-credential.json
+          BAO_NAMESPACE: ${{ secrets.OPENBAO_VPN_NAMESPACE }}
+        run: |
+          set -euo pipefail
+          if [[ ! -f "$CREDENTIAL_FILE" ]]; then
+            echo "no re-issued credential (no token was minted); nothing to store"
+            exit 0
+          fi
+          trap 'rm -f "$CREDENTIAL_FILE"' EXIT
+          echo "::add-mask::$(jq -r .password "$CREDENTIAL_FILE")"
+          if [[ -z "${VAULT_TOKEN:-}" ]]; then
+            echo "::error::no OpenBao token: the tunnel on $CREDENTIAL_PATH keeps a password that no longer works"
+            exit 1
+          fi
+          # Only ever store a credential for the device the tunnel already uses.
+          if [[ "$(jq -r .username "$CREDENTIAL_FILE")" != "${NORTON_TUNNEL_USERNAME:-}" ]]; then
+            echo "::error::the refresh answered for another device than the one on $CREDENTIAL_PATH; nothing stored"
+            exit 1
+          fi
+          url="https://bao.elaunira.com/v1/kv/data/$CREDENTIAL_PATH"
+          bao() {
+            curl -sS --fail-with-body -H "X-Vault-Token: $VAULT_TOKEN" -H "X-Vault-Namespace: $BAO_NAMESPACE" "$@"
+          }
+          # Read, replace the password, write back with check-and-set on the
+          # version just read, keeping any other field of the entry.
+          current=$(bao "$url")
+          version=$(jq -r .data.metadata.version <<<"$current")
+          jq -n --argjson cur "$current" --slurpfile cred "$CREDENTIAL_FILE" --argjson v "$version" \
+              '{options: {cas: $v}, data: ($cur.data.data + {password: $cred[0].password})}' \
+            | bao -X POST "$url" --data @- >/dev/null
+          echo "Stored the re-issued password on $CREDENTIAL_PATH (was version $version)."
 
       - name: Skip when checksum matches current release
         id: diff

@@ -400,3 +400,53 @@ func TestPodOrdinal(t *testing.T) {
 		}
 	}
 }
+
+func TestFreshRereadsTheSelectedAccount(t *testing.T) {
+	dir := t.TempDir()
+	testEnv(t, dir)
+	t.Cleanup(Reset)
+	writeAccount(t, dir, "pod-0", map[string]string{"username": "u0", "password": "old", "slots": "1"})
+	writeAccount(t, dir, "pod-1", map[string]string{"username": "u1", "password": "p1", "slots": "1"})
+
+	if _, err := Select("norton", 0); err != nil {
+		t.Fatal(err)
+	}
+	// The operator rotates pod-0's password in the Secret.
+	writeAccount(t, dir, "pod-0", map[string]string{"username": "u0", "password": "new", "slots": "1"})
+
+	cur, _ := Current("norton")
+	if p, _ := cur.Line(FieldPassword); p != "old" {
+		t.Fatalf("Current must keep the boot copy, got %q", p)
+	}
+	fresh, err := Fresh("norton")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fresh.ID != "pod-0" || fresh.Slots != 1 {
+		t.Fatalf("Fresh changed the selection: %+v", fresh)
+	}
+	if p, _ := fresh.Line(FieldPassword); p != "new" {
+		t.Fatalf("Fresh password = %q, want the rotated one", p)
+	}
+}
+
+func TestFreshFallsBackToTheBootCopy(t *testing.T) {
+	dir := t.TempDir()
+	testEnv(t, dir)
+	t.Cleanup(Reset)
+	writeAccount(t, dir, "pod-0", map[string]string{"username": "u0", "password": "p0", "slots": "1"})
+	if _, err := Select("norton", 0); err != nil {
+		t.Fatal(err)
+	}
+	// The directory disappears for a moment (a Secret volume being swapped).
+	if err := os.RemoveAll(filepath.Join(dir, "pod-0")); err != nil {
+		t.Fatal(err)
+	}
+	fresh, err := Fresh("norton")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if p, _ := fresh.Line(FieldPassword); p != "p0" {
+		t.Fatalf("Fresh password = %q, want the boot copy", p)
+	}
+}

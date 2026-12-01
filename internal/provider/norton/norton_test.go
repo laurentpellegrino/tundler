@@ -3,7 +3,9 @@ package norton
 import (
 	"context"
 	"errors"
+	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -267,5 +269,42 @@ func TestServersFilePathOverride(t *testing.T) {
 	t.Setenv("NORTON_SERVERS_FILE", "/tmp/norton-custom.json")
 	if got := serversFilePath(); got != "/tmp/norton-custom.json" {
 		t.Fatalf("overridden serversFilePath = %q", got)
+	}
+}
+
+func TestConnectUsesAPasswordReplacedInTheAccountsDirectory(t *testing.T) {
+	var passes []string
+	withServer(t, func(_ context.Context, o ovpnrun.Options, _ func(string) ([]byte, error)) (*ovpnrun.Tunnel, error) {
+		passes = append(passes, o.Pass)
+		return nil, ovpnrun.ErrAuthFailed
+	})
+	// The pod runs on a projected Secret directory, selected once at boot.
+	dir := t.TempDir()
+	t.Setenv("TUNDLER_ACCOUNTS_DIR", dir)
+	t.Setenv("TUNDLER_ACCOUNT_USERNAME", "")
+	t.Setenv("TUNDLER_ACCOUNT_PASSWORD", "")
+	t.Setenv("POD_NAME", "tundler-tunnel-norton-0")
+	write := func(pass string) {
+		acct := filepath.Join(dir, "pod-0")
+		if err := os.MkdirAll(acct, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		for k, v := range map[string]string{"username": "U1.tenant.nlk401.deadbeef", "password": pass, "slots": "1"} {
+			if err := os.WriteFile(filepath.Join(acct, k), []byte(v), 0o600); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	write("first-device-secret")
+	accounts.Reset()
+	if _, err := accounts.Select(name, 0); err != nil {
+		t.Fatal(err)
+	}
+	Norton{}.Connect(context.Background(), "FR")
+	// The catalog refresh re-issued the password and the Secret now holds it.
+	write("second-device-secret")
+	Norton{}.Connect(context.Background(), "FR")
+	if len(passes) != 2 || passes[0] != "first-device-secret" || passes[1] != "second-device-secret" {
+		t.Fatalf("passwords handed to openvpn = %q, want the first then the replaced one", passes)
 	}
 }

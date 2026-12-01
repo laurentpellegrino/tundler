@@ -23,6 +23,11 @@
 //	                             baked nlk401 product key
 //	NORTON_DISCOVERY_COUNTRIES   optional CSV of ISO country codes to limit to
 //	                             (default: every country the catalog lists)
+//	NORTON_CREDENTIAL_OUT        optional file path; when set and a token is
+//	                             minted, the device credential the refresh
+//	                             re-issued is written there as JSON
+//	                             {"username", "password"} (mode 0600) for the
+//	                             workflow to store where the tunnel reads it
 //
 // Token lifecycle: the discovery JWT is short-lived (~12h). The backend's renew
 // endpoint is a dead end, but the cloudconnect silent refresh mints a fresh JWT
@@ -180,12 +185,21 @@ func main() {
 	// unattended.
 	token := strings.TrimSpace(os.Getenv("NORTON_DISCOVERY_TOKEN"))
 	if token == "" {
-		t, err := refreshDiscoveryToken(ctx, hc)
+		p, err := refreshPassage(ctx, hc)
 		if err != nil {
 			log.Fatalf("mint discovery token: %v", err)
 		}
-		token = t
+		token = p.Token
 		log.Printf("norton-updater: minted a fresh discovery token via silent refresh (len %d)", len(token))
+		// The refresh has just re-issued the device password and the old one
+		// no longer works. Save the new credential first, before any discovery
+		// call that could fail, so the workflow can always store it.
+		if out := strings.TrimSpace(os.Getenv("NORTON_CREDENTIAL_OUT")); out != "" {
+			if err := writeCredential(out, p); err != nil {
+				log.Fatalf("save the re-issued device credential: %v", err)
+			}
+			log.Printf("norton-updater: saved the re-issued device credential to %s", out)
+		}
 	}
 	c := &client{http: hc, token: token, apiKey: apiKey}
 
@@ -242,4 +256,22 @@ func main() {
 	if err := enc.Encode(servers); err != nil {
 		log.Fatalf("encode: %v", err)
 	}
+}
+
+// writeCredential writes the re-issued device credential as JSON
+// {"username", "password"} with mode 0600, through a temporary file so a
+// reader never sees a partial write.
+func writeCredential(path string, p passage) error {
+	if p.Username == "" || p.Password == "" {
+		return fmt.Errorf("the refresh response carried no device credential")
+	}
+	raw, err := json.Marshal(map[string]string{"username": p.Username, "password": p.Password})
+	if err != nil {
+		return err
+	}
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, raw, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
 }
