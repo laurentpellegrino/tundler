@@ -42,7 +42,7 @@ connection shapes:
 
 | Shape | Providers |
 |-------|-----------|
-| **Vendor CLI / daemon** | `expressvpn`, `nordvpn`, `pia`, `warp` |
+| **Vendor CLI / daemon** | `expressvpn`, `nordvpn`, `pia`, `warp`, `xvpn` |
 | **OpenVPN (direct)** | `cyberghost`, `fastestvpn`, `fastvpn`, `ipvanish`, `norton`, `ovpn`, `privadovpn`, `protonvpn`, `purevpn`, `surfshark`, `torguard`, `trustzone`, `veepn`, `vyprvpn`, `windscribe` |
 | **OpenVPN + native API** | `hidemyass` |
 | **WireGuard (`wg-quick`)** | `airvpn`, `mullvad`, `mysteriumvpn` |
@@ -85,9 +85,22 @@ Provider notes (only where it matters):
   time; a location is a city (`nl-ams`) and holds one to ten servers.
 - **protonvpn** — connects against Proton's server catalog; `PROTON_FEATURE_FILTER`
   narrows the pool to a tier such as `securecore`.
+- **xvpn** — the official X-VPN command-line client and its daemon. The
+  usual delivery is a seat per pod: `scripts/xvpn-seat-login.sh <n>` opens
+  a session in a local container with the account's login token (one
+  token opens several seats while it lasts) and stores the client's
+  session files as the account field `session`; the provider restores
+  them when the client holds no session. Without a seat it signs in with
+  a login token, or with the email and the password, which the client
+  only takes at a terminal: the provider types them on a
+  pseudo-terminal. A location is a leaf of the client's tree
+  (`us-los-angeles-104`, `sg-singapore-20`, `ar`), connected by the
+  client's code for it. Premium plans only: a free account signs in and is
+  refused every connection. Each signed-in pod is one of the account's
+  devices.
 
 Vendor clients are installed by `docker/providers/<provider>/install.sh`
-(ExpressVPN pinned to 14.2.0; AdGuard VPN pinned to 1.8.3; PIA resolved at build time; NordVPN and WARP from
+(ExpressVPN pinned to 14.2.0; AdGuard VPN pinned to 1.8.3; X-VPN pinned by checksum; PIA resolved at build time; NordVPN and WARP from
 the vendor repositories; OpenVPN/WireGuard from Ubuntu). Server lists and
 configs are refreshed daily by the `update-*` workflows and baked at build
 time.
@@ -152,6 +165,7 @@ provider:
 | `vyprvpn` | `email`, `password` (the account login; one account serves as many pods as the plan allows connections) |
 | `warp` | none (anonymous registration) |
 | `windscribe` | `username`, `password` (the OpenVPN credential, not the account login) |
+| `xvpn` | `session` (a seat: one stored session per pod, opened once with `scripts/xvpn-seat-login.sh` and put back by the provider at each start, nothing signs in from the pod), or `token` (the short-lived login token of the account's settings page), or `email`, `password` (typed into the vendor's client at each start); premium plans only, and the vendor counts each seat or signed-in pod as one of the account's devices |
 
 Older single-account environment variables (`NORDVPN_TOKEN`,
 `EXPRESSVPN_ACTIVATION_CODE`, …) still work and log a one-line deprecation at

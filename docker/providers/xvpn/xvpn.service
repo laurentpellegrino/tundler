@@ -1,0 +1,15 @@
+[Unit]
+Description=X-VPN client daemon (driven by tundler-tunnel)
+After=network.target
+Before=tundler-tunnel.service
+
+[Service]
+ExecStart=/usr/local/bin/xvpn serve
+WorkingDirectory=/var/lib/xvpn
+Restart=always
+RestartSec=2
+StandardOutput=journal+console
+StandardError=journal+console
+
+[Install]
+WantedBy=multi-user.target
