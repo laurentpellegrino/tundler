@@ -14,6 +14,7 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"sync/atomic"
 	"syscall"
 	"time"
 
@@ -186,12 +187,6 @@ func main() {
 	// ExpressVPN re-arms the firewall that would otherwise reject the
 	// event hook's DNS lookups. See internal/clusterdns.
 	clusterdns.Ensure(ctx)
-	state.SetTunnelUpListener(func(exitIP string) {
-		// In-process pointer swap — read by proxy.handle on every
-		// subsequent CONNECT, no IPC, no file IO.
-		proxySrv.SetExitIP(exitIP)
-		clusterdns.Ensure(ctx)
-	})
 	if notifEnabled {
 		// One tunnel_up event per tunnel, once it is Ready with an exit
 		// the egress probe verified; it does not block the tracker.
@@ -248,6 +243,23 @@ func main() {
 			log.Printf("tundler-tunnel: impersonate proxy: %v", err)
 		}
 	}()
+
+	// The impersonating proxy keeps one connection per upstream host. One
+	// opened through the previous tunnel is dead without saying so, and the
+	// first request of each new exit would wait on it until the client gave
+	// up: drop them at each new tunnel.
+	dropUpstreamConns := oncePerTunnel(state.TunnelUpCount, func() {
+		if n := impSrv.CloseUpstreamConnections(); n > 0 {
+			log.Printf("tundler-tunnel: new tunnel, closed %d upstream connection(s) kept from the previous one", n)
+		}
+	})
+	state.SetTunnelUpListener(func(exitIP string) {
+		// In-process pointer swap — read by proxy.handle on every
+		// subsequent CONNECT, no IPC, no file IO.
+		proxySrv.SetExitIP(exitIP)
+		dropUpstreamConns()
+		clusterdns.Ensure(ctx)
+	})
 
 	// Wrap with a Locations() cache so the connect / rotate / watchdog paths
 	// don't re-fork the provider CLI (expressvpnctl / piactl / nordvpn) on
@@ -730,4 +742,18 @@ func eventData(snap Snapshot, providerName, nodeIP, podName string) (map[string]
 		data["reported_ip"] = snap.ReportedExitIP
 	}
 	return data, true
+}
+
+// oncePerTunnel returns a function that runs fn the first time it is
+// called for each tunnel, count being the number of tunnels brought up so
+// far. The tunnel-up listener hears a tunnel twice when its exit address
+// is only found after it came up (StateTracker.BackfillExitIP): what must
+// happen once per tunnel goes through here.
+func oncePerTunnel(count func() uint64, fn func()) func() {
+	var last atomic.Uint64
+	return func() {
+		if gen := count(); last.Swap(gen) != gen {
+			fn()
+		}
+	}
 }

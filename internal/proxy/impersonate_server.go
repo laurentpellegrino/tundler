@@ -80,6 +80,13 @@ func NewImpersonateServerAs(addr string, hello utls.ClientHelloID, dial dialFunc
 	}
 }
 
+// CloseUpstreamConnections drops the connections kept towards the upstreams
+// and reports how many there were. The runtime calls it at each new tunnel:
+// a connection opened through the previous one is dead without saying so.
+func (s *ImpersonateServer) CloseUpstreamConnections() int {
+	return s.transport.CloseConnections()
+}
+
 // Profile reports the browser preset this pod presents (for logging/metrics).
 func (s *ImpersonateServer) Profile() string { return s.hello.Str() }
 

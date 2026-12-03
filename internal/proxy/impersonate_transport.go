@@ -33,7 +33,10 @@ type dialFunc func(ctx context.Context, addr string) (net.Conn, error)
 // Connection reuse: one h2 ClientConn per host is cached and multiplexes every
 // request for that host over a single handshake — so the ~100-300 ms VPN TLS
 // cost is paid once, not per request. A dead conn is dropped and re-handshaked
-// on the next call.
+// on the next call. A conn does not show it is dead by itself when the tunnel
+// under it changes: its packets leave with an address that no longer exists
+// and nothing answers, so a request sent on it waits until its caller gives
+// up. The owner of the tunnel calls CloseConnections at each new tunnel.
 type ImpersonatingTransport struct {
 	dial  dialFunc
 	hello utls.ClientHelloID
@@ -147,6 +150,22 @@ func (t *ImpersonatingTransport) dropH2(host string, cc *http2.ClientConn) {
 	}
 	t.mu.Unlock()
 	_ = cc.Close()
+}
+
+// CloseConnections closes and forgets every cached conn and reports how many
+// there were. Called when the path to the upstreams has changed (a new
+// tunnel): the next request to each host handshakes again over the new path,
+// and a request still waiting on an old conn fails there at once and is sent
+// again on a new one by RoundTrip.
+func (t *ImpersonatingTransport) CloseConnections() int {
+	t.mu.Lock()
+	old := t.conns
+	t.conns = make(map[string]*http2.ClientConn)
+	t.mu.Unlock()
+	for _, cc := range old {
+		_ = cc.Close()
+	}
+	return len(old)
 }
 
 func portOr(p, def string) string {
