@@ -306,6 +306,14 @@ func main() {
 	log.Printf("tundler-tunnel: auth-failure hold %s base (%s), doubling to %s", hold.base, envAuthFailureBackoff, maxAuthFailureBackoff)
 	throttle = newThrottleHoldFromEnv()
 	log.Printf("tundler-tunnel: connect-throttle hold %s base (%s), doubling to %s", throttle.base, envThrottleBackoff, maxThrottleBackoff)
+	survey = newExitSurveyFromEnv(baselineEgressIP, func(ctx context.Context, location, exitIP string) {
+		if notifEnabled {
+			notif.Report(ctx, "tunnel_up", surveyEventData(providerName, nodeIP, podName, location, exitIP))
+		}
+	})
+	if survey != nil {
+		log.Printf("tundler-tunnel: exit survey of %d location(s) (%s), one visit per rotation", len(survey.locations), envSurveyLocations)
+	}
 	failing = newFailingLocationsFromEnv()
 	log.Printf("tundler-tunnel: failing-location hold %s base (%s), doubling to %s",
 		failing.base, envFailingLocationHold, maxFailingLocationHold)

@@ -206,6 +206,15 @@ func (n *Notifier) Also(snapshot SnapshotFunc) {
 
 // emit snapshots current state and POSTs the (per-sink projected) event to
 // every destination. Best-effort: each failure is logged, none propagate.
+// Report sends one event that is not the pod's own snapshot (an exit
+// looked at in passing, for instance) to every sink and returns once
+// they answered or timed out. The caller's map is not kept.
+func (n *Notifier) Report(ctx context.Context, eventType string, data map[string]any) {
+	ctx, cancel := context.WithTimeout(ctx, httpTimeout)
+	defer cancel()
+	n.send(ctx, eventType, data)
+}
+
 func (n *Notifier) emit(ctx context.Context, eventType string) {
 	base, ok := n.snapshot()
 	if !ok {

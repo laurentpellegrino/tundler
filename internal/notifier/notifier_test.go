@@ -71,3 +71,27 @@ func TestEmitSendsTheSecondSourceAsAnEventOfItsOwn(t *testing.T) {
 		t.Errorf("events = %v; want none", got.events)
 	}
 }
+
+func TestReportSendsAnEventThatIsNotThePodsOwn(t *testing.T) {
+	var got received
+	srv := httptest.NewServer(http.HandlerFunc(got.handler))
+	defer srv.Close()
+
+	n := &Notifier{
+		sinks:    []Sink{{URL: srv.URL, Fields: []string{"type", "exit_ip", "location", "timestamp"}}},
+		hc:       srv.Client(),
+		snapshot: func() (map[string]any, bool) { return nil, false },
+	}
+	n.Report(context.Background(), "tunnel_up", map[string]any{"exit_ip": "203.0.113.50", "location": "bb-away", "pod": "pod-0"})
+
+	if len(got.events) != 1 {
+		t.Fatalf("%d events; want the reported one", len(got.events))
+	}
+	e := got.events[0]
+	if e["exit_ip"] != "203.0.113.50" || e["location"] != "bb-away" || e["type"] != "tunnel_up" || e["timestamp"] == nil {
+		t.Errorf("event = %v", e)
+	}
+	if _, has := e["pod"]; has {
+		t.Errorf("the event carries a field the sink did not ask for: %v", e)
+	}
+}

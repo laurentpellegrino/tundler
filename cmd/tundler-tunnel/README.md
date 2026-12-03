@@ -277,6 +277,7 @@ it receives them all.
 | `TUNDLER_TUNNEL_PROVIDER`         | —       | which compiled-in provider plugin to run                   |
 | `BOOT_LOGIN_JITTER_SECONDS`       | 60      | random 0..N s wait before first `Login()`                  |
 | `EXCLUDED_LOCATIONS`              | —       | space-separated locations to filter out                    |
+| `TUNDLER_SURVEY_LOCATIONS`       | —       | comma-separated locations to visit without serving from them (typically excluded ones): at each rotation, between the disconnect and the reconnect, the pod connects to one picked at random, looks its exit up from outside, reports it to the event sinks as a `tunnel_up` event with `survey: true`, and disconnects. Bounded to 90 s; a failed visit holds nothing and counts against nothing; paused 6 h when the provider reports the account throttled; off without a pre-tunnel baseline address |
 | `TUNNEL_WATCHDOG_INTERVAL_SECONDS`| 30      | watchdog tick period                                       |
 | `MIN_ROTATION_SECONDS`            | 7200    | rotation cadence: lower bound of uniform window (2 h)      |
 | `MAX_ROTATION_SECONDS`            | 14400   | rotation cadence: upper bound of uniform window (4 h)      |

@@ -147,6 +147,11 @@ func rotateIfReadyWithDeps(ctx context.Context, prov provider.VPNProvider, state
 		log.Printf("tundler-tunnel: rotation Disconnect failed (continuing to Connect): %v", err)
 	}
 
+	// With no tunnel of its own up, the pod may look at the exit of a
+	// location it does not serve from (see survey.go) before it
+	// reconnects. A no-op when no survey location is named.
+	survey.visit(ctx, prov, providerName)
+
 	err := connectWithRetry(ctx, prov, state, providerName, excluded, maxAttempts, sleep, baselineEgressIP)
 	if pref != nil {
 		pref.settled()

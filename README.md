@@ -237,6 +237,7 @@ Durations accept Go syntax (`1h`, `30m`); `0` disables where noted.
 |----------|--------------|
 | `BOOT_LOGIN_JITTER_SECONDS` | Spread simultaneous boot logins so they don't burst the auth API. |
 | `EXCLUDED_LOCATIONS` | Comma-separated locations the picker must never choose. |
+| `TUNDLER_SURVEY_LOCATIONS` | Comma-separated locations to visit without serving from them: at each rotation the pod connects to one, reports its exit to the event sinks and disconnects before it reconnects. |
 | `FASTVPN_TRANSPORT` | `warp` (default, OpenVPN over WARP) or `direct` (plain UDP); fastvpn only. |
 | `IPVANISH_TRANSPORT` | `warp` (default, OpenVPN over WARP) or `direct` (plain vendor config); ipvanish only. |
 | `MIN_ROTATION_SECONDS` / `MAX_ROTATION_SECONDS` | Rotation interval window; both `0` turns scheduled rotation off. |
