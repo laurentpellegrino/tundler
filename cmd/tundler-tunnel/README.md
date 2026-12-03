@@ -185,7 +185,7 @@ by the recent rotation.
 |--------|-----------|-------------------------------------------------------------------------|
 | GET    | `/livez`  | `200` (always)                                                          |
 | GET    | `/readyz` | `200` iff `state == Ready`, else `503`                                  |
-| GET    | `/status` | JSON snapshot (state, current_location, current_exit_ip, current_exit_verified, reported_exit_ip, last_rotation) |
+| GET    | `/status` | JSON snapshot (state, current_location, current_exit_ip, current_exit_verified, reported_exit_ip, current_exit_ip6, last_rotation) |
 | POST   | `/rotate` | `202` accepted, `200` debounced/idempotent, `409` problem-details; optional JSON body: `"reason"` (logged; `"banned"` refuses the exit's prefix) and `"avoid_locations"` (names to skip for this pick) |
 
 ## CONNECT proxy (`:8485`)
@@ -219,6 +219,17 @@ every provider (for some it is the server the client connects to), so:
 - the address the client reported is kept beside it as
   `reported_exit_ip`, and stands in as a provisional exit
   (`current_exit_verified: false`) only while the probe has not answered.
+
+That probe asks an IPv4-only endpoint. A tunnel that also carries IPv6
+has a second address a dual-stack website sees, so each new Ready tunnel
+is also looked up once through an IPv6-only endpoint (now, then 30 s and
+2 min later if it did not answer). The answer is `current_exit_ip6` in
+`/status` and is announced to the event sinks as an event of its own,
+with that address as `exit_ip`. It is checked against what the pod
+reached over IPv6 before any tunnel: the pod's own address is never
+recorded (it would mean IPv6 leaves around the tunnel, which is logged),
+and when the pod has an IPv6 address but the pre-VPN probe failed the
+lookup stays off. A tunnel without IPv6 is left as it is.
 
 When the probe did not answer at connect time (it timed out and the
 contract soft-passed), a background lookup keeps probing (15 s, 30 s,

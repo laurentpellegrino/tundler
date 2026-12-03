@@ -172,6 +172,13 @@ func main() {
 	notif, notifEnabled := notifier.FromEnv(func() (map[string]any, bool) {
 		return eventData(state.Snapshot(), providerName, nodeIP, podName)
 	})
+	if notifEnabled {
+		// A tunnel that also carries IPv6 announces that exit as an event
+		// of its own (see exit6.go).
+		notif.Also(func() (map[string]any, bool) {
+			return eventData6(state.Snapshot(), providerName, nodeIP, podName)
+		})
+	}
 
 	// Keep the cluster resolver reachable: asserted once now (the
 	// entrypoint already did, this covers a bare `tundler-tunnel` restart)
@@ -267,6 +274,18 @@ func main() {
 		baselineEgressIP = ""
 	} else {
 		log.Printf("tundler-tunnel: pre-VPN baseline egress=%s", baselineEgressIP)
+	}
+
+	// Same question over IPv6, for the IPv6 exit lookup (see exit6.go).
+	// Asked once: a pod without IPv6 of its own is the common case.
+	baseline6 := baselineExit6(ctx, probeEgressIP6, net.InterfaceAddrs)
+	switch {
+	case !baseline6.Usable:
+		log.Printf("tundler-tunnel: the pod has an IPv6 address but the pre-VPN IPv6 probe failed; IPv6 exit lookup disabled")
+	case baseline6.IP != "":
+		log.Printf("tundler-tunnel: pre-VPN baseline ipv6 egress=%s", baseline6.IP)
+	default:
+		log.Printf("tundler-tunnel: the pod has no IPv6 of its own before the tunnel")
 	}
 
 	// /rotate handler invokes this closure in a goroutine; rotateIfReady
@@ -377,6 +396,7 @@ func main() {
 	// session token cached by the VPN client).
 	watchdogInterval := time.Duration(getEnvInt(envWatchdogIntervalSec, defaultWatchdogIntervSec)) * time.Second
 	go runWatchdog(ctx, prov, state, providerName, excluded, watchdogInterval, proxySrv, baselineEgressIP, daemonless)
+	go runExit6Lookup(ctx, state, providerName, baseline6, probeContractEgressIP6, sleepCtx)
 
 	// Start the rotator: each interval is a fresh uniform random pick
 	// from [MIN_ROTATION_SECONDS, MAX_ROTATION_SECONDS] (defaults 2h-4h),

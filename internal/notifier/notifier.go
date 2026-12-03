@@ -93,6 +93,7 @@ type Notifier struct {
 	interval time.Duration
 	hc       *http.Client
 	snapshot SnapshotFunc
+	also     []SnapshotFunc
 }
 
 // httpClient dials sinks through the cluster resolver when the entrypoint
@@ -195,6 +196,14 @@ func (n *Notifier) OnTunnelUp() {
 	}()
 }
 
+// Also registers a second source of events, asked on every beat after
+// the main one and only when the main one had something to send: a
+// tunnel with two exits announces each as an event of its own, so a
+// sink needs no new field to learn the second. Call it before Run.
+func (n *Notifier) Also(snapshot SnapshotFunc) {
+	n.also = append(n.also, snapshot)
+}
+
 // emit snapshots current state and POSTs the (per-sink projected) event to
 // every destination. Best-effort: each failure is logged, none propagate.
 func (n *Notifier) emit(ctx context.Context, eventType string) {
@@ -202,6 +211,15 @@ func (n *Notifier) emit(ctx context.Context, eventType string) {
 	if !ok {
 		return
 	}
+	n.send(ctx, eventType, base)
+	for _, more := range n.also {
+		if extra, ok := more(); ok {
+			n.send(ctx, eventType, extra)
+		}
+	}
+}
+
+func (n *Notifier) send(ctx context.Context, eventType string, base map[string]any) {
 	base["type"] = eventType
 	base["timestamp"] = time.Now().UTC().Format(time.RFC3339)
 

@@ -74,8 +74,11 @@ type StateTracker struct {
 	currentLocation       string
 	currentExitIP         string
 	// exitVerified and reportedExitIP: see tunnelExit.
-	exitVerified      bool
-	reportedExitIP    string
+	exitVerified   bool
+	reportedExitIP string
+	// currentExitIP6 is the current tunnel's IPv6 exit, when it has one
+	// and the IPv6 lookup has seen it (see exit6.go).
+	currentExitIP6    string
 	tunnelConnectedAt time.Time
 	// tunnelUps counts RecordTunnelUp calls, so a late exit-IP lookup
 	// (exitbackfill.go) only applies to the tunnel it was started for.
@@ -271,6 +274,7 @@ func (s *StateTracker) RecordTunnelExit(location string, exit tunnelExit) {
 	s.currentExitIP = exit.IP
 	s.exitVerified = exit.Verified && exit.IP != ""
 	s.reportedExitIP = exit.Reported
+	s.currentExitIP6 = ""
 	s.tunnelConnectedAt = time.Now().UTC()
 	s.tunnelUps++
 	listener := s.tunnelUpListener
@@ -327,6 +331,18 @@ func (s *StateTracker) BackfillExitIP(gen uint64, ip string, verified bool) (str
 		sighting()
 	}
 	return location, true
+}
+
+// RecordExitIP6 records ip as the IPv6 exit of tunnel number gen when
+// that tunnel is still the current one, and reports whether it did.
+func (s *StateTracker) RecordExitIP6(gen uint64, ip string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.tunnelUps != gen || ip == "" {
+		return false
+	}
+	s.currentExitIP6 = ip
+	return true
 }
 
 // MarkTunnelDead moves tunnel number gen from Ready to Failed when it is
@@ -419,6 +435,7 @@ func (s *StateTracker) Snapshot() Snapshot {
 		CurrentExitIP:                s.currentExitIP,
 		CurrentExitVerified:          s.exitVerified,
 		ReportedExitIP:               s.reportedExitIP,
+		CurrentExitIP6:               s.currentExitIP6,
 		RotationCountTotal:           s.rotationCountTotal,
 		ConnectionsTotal:             s.connectionsTotal,
 		LastRotation:                 s.lastRotation,
@@ -496,8 +513,11 @@ type Snapshot struct {
 	// false while it is only what the provider's client reported.
 	// ReportedExitIP is that reported address, absent when the client
 	// reports none.
-	CurrentExitVerified   bool   `json:"current_exit_verified"`
-	ReportedExitIP        string `json:"reported_exit_ip,omitempty"`
+	CurrentExitVerified bool   `json:"current_exit_verified"`
+	ReportedExitIP      string `json:"reported_exit_ip,omitempty"`
+	// CurrentExitIP6 is the address an IPv6-only endpoint saw through
+	// the tunnel, absent when the tunnel carries no IPv6.
+	CurrentExitIP6        string `json:"current_exit_ip6,omitempty"`
 	TunnelAgeSeconds      int    `json:"tunnel_age_seconds"`
 	NextRotationInSeconds int    `json:"next_rotation_in_seconds"`
 	RotationCountTotal    int    `json:"rotation_count_total"`
