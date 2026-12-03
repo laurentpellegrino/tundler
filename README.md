@@ -43,7 +43,7 @@ connection shapes:
 | Shape | Providers |
 |-------|-----------|
 | **Vendor CLI / daemon** | `expressvpn`, `nordvpn`, `pia`, `warp`, `xvpn` |
-| **OpenVPN (direct)** | `cyberghost`, `fastestvpn`, `fastvpn`, `ipvanish`, `norton`, `ovpn`, `privadovpn`, `protonvpn`, `purevpn`, `surfshark`, `torguard`, `trustzone`, `veepn`, `vyprvpn`, `windscribe` |
+| **OpenVPN (direct)** | `cyberghost`, `fastestvpn`, `fastvpn`, `ipvanish`, `norton`, `ovpn`, `privadovpn`, `privatevpn`, `protonvpn`, `purevpn`, `surfshark`, `torguard`, `trustzone`, `veepn`, `vyprvpn`, `windscribe` |
 | **OpenVPN + native API** | `hidemyass` |
 | **WireGuard (`wg-quick`)** | `airvpn`, `mullvad`, `mysteriumvpn` |
 | **WireGuard (vendor service)** | `hideme` |
@@ -83,6 +83,11 @@ Provider notes (only where it matters):
   tunnel picks it up without a restart once the Secret volume refreshes.
 - **privadovpn** — the vendor's public per-server configs, baked at build
   time; a location is a city (`nl-ams`) and holds one to ten servers.
+- **privatevpn** — the vendor's public per-location configs (UDP 1194),
+  baked at build time without those whose server no longer has an
+  address; a location is one of them (`se-gothenburg`, `us-new-york-1`).
+  Every stop tells the server, so a rotated-away session does not count
+  against the plan's simultaneous connections.
 - **protonvpn** — connects against Proton's server catalog; `PROTON_FEATURE_FILTER`
   narrows the pool to a tier such as `securecore`.
 - **xvpn** — the official X-VPN command-line client and its daemon. The
@@ -153,6 +158,7 @@ provider:
 | `ovpn` | `username`, `password` |
 | `pia` | `username`, `password` |
 | `privadovpn` | `username`, `password` (the account login; one account serves as many pods as the plan allows connections) |
+| `privatevpn` | `username` (the account's email address), `password`; one account serves as many pods as the plan allows connections |
 | `protonvpn` | `username`, `password` (the OpenVPN pair, not the Proton login) |
 | `psiphon` | none (embedded config) |
 | `purevpn` | `username`, `password` |

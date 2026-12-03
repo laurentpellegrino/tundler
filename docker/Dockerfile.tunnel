@@ -62,7 +62,7 @@ RUN if [ -z "${PROVIDER}" ]; then \
         echo "ERROR: --build-arg PROVIDER=<name> is required" >&2; exit 1; \
     fi && \
     case "${PROVIDER}" in \
-        adguard|airvpn|cyberghost|expressvpn|fastestvpn|fastvpn|hidemyass|hideme|ipvanish|mullvad|mysteriumvpn|nordvpn|norton|ovpn|pia|privadovpn|protonvpn|psiphon|purevpn|surfshark|torguard|trustzone|tunnelbear|urnetwork|veepn|vyprvpn|warp|windscribe|xvpn) ;; \
+        adguard|airvpn|cyberghost|expressvpn|fastestvpn|fastvpn|hidemyass|hideme|ipvanish|mullvad|mysteriumvpn|nordvpn|norton|ovpn|pia|privadovpn|privatevpn|protonvpn|psiphon|purevpn|surfshark|torguard|trustzone|tunnelbear|urnetwork|veepn|vyprvpn|warp|windscribe|xvpn) ;; \
         *) echo "ERROR: PROVIDER=${PROVIDER} not in allow-list" >&2; exit 1 ;; \
     esac
 
